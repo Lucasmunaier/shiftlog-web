@@ -26,6 +26,45 @@ interface OcrScannerViewProps {
   onNavigateToCalendar: () => void;
 }
 
+async function compressImageIfNeeded(
+  dataUrl: string,
+  mimeType: string
+): Promise<{ dataUrl: string; mimeType: string }> {
+  if (!mimeType.startsWith('image/')) {
+    return { dataUrl, mimeType };
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 2000;
+      let { width, height } = img;
+      if (width <= maxDim && height <= maxDim && dataUrl.length < 2_500_000) {
+        resolve({ dataUrl, mimeType });
+        return;
+      }
+
+      const ratio = Math.min(maxDim / width, maxDim / height, 1);
+      width = Math.round(width * ratio);
+      height = Math.round(height * ratio);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve({ dataUrl, mimeType });
+        return;
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+      const compressed = canvas.toDataURL('image/jpeg', 0.86);
+      resolve({ dataUrl: compressed, mimeType: 'image/jpeg' });
+    };
+    img.onerror = () => resolve({ dataUrl, mimeType });
+    img.src = dataUrl;
+  });
+}
+
 export function OcrScannerView({
   locations,
   defaultMonth,
@@ -36,11 +75,13 @@ export function OcrScannerView({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [base64Data, setBase64Data] = useState<string | null>(null);
+  const [effectiveMimeType, setEffectiveMimeType] = useState<string>('');
 
   const [referenceMonth, setReferenceMonth] = useState(defaultMonth);
   const [filterName, setFilterName] = useState('');
   const [selectedLocationId, setSelectedLocationId] = useState('');
   const [customLocationName, setCustomLocationName] = useState('');
+  const [hourlyRate, setHourlyRate] = useState('0');
   const [default12hRate, setDefault12hRate] = useState('0');
   const [default24hRate, setDefault24hRate] = useState('0');
 
@@ -72,10 +113,12 @@ export function OcrScannerView({
     setWarnings([]);
 
     const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result ?? '');
-      setPreviewUrl(file.type.startsWith('image/') ? result : null);
-      setBase64Data(result);
+    reader.onload = async () => {
+      const rawUrl = String(reader.result ?? '');
+      const { dataUrl, mimeType } = await compressImageIfNeeded(rawUrl, file.type);
+      setPreviewUrl(file.type.startsWith('image/') ? dataUrl : null);
+      setBase64Data(dataUrl);
+      setEffectiveMimeType(mimeType);
     };
     reader.readAsDataURL(file);
   };
@@ -106,24 +149,41 @@ export function OcrScannerView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           fileData: base64Data,
-          mimeType: selectedFile.type,
+          mimeType: effectiveMimeType || selectedFile.type,
           referenceMonth,
           filterName: filterName.trim(),
           defaultLocation: customLocationName.trim(),
+          hourlyRate: Number(hourlyRate) || 0,
           default12hRate: Number(default12hRate) || 0,
           default24hRate: Number(default24hRate) || 0,
         }),
       });
 
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Falha ao processar escala com OCR.');
+      const rawText = await response.text();
+      let data: Partial<OcrScheduleResponse> & { error?: string } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
       }
 
-      const payload = data as OcrScheduleResponse;
-      setWarnings(payload.warnings ?? []);
+      if (!response.ok) {
+        if (response.status === 404) {
+          throw new Error(
+            'Endpoint /api/ocr/schedule não encontrado (404). Verifique se o deploy mais recente com a pasta api/ e vercel.json foi publicado.'
+          );
+        }
+        if (response.status === 413) {
+          throw new Error(
+            'O arquivo enviado excedeu o limite de tamanho do servidor (413). Tente uma imagem mais leve ou recorte a tabela.'
+          );
+        }
+        throw new Error(data.error || `Falha ao processar escala com OCR (HTTP ${response.status}).`);
+      }
 
-      const mapped: OcrExtractedShift[] = (payload.shifts ?? []).map((s, index) => ({
+      setWarnings(data.warnings ?? []);
+
+      const mapped: OcrExtractedShift[] = (data.shifts ?? []).map((s, index) => ({
         ...s,
         tempId: `ocr-${Date.now()}-${index}`,
         selected: true,
@@ -154,6 +214,10 @@ export function OcrScannerView({
   };
 
   const addEmptyRow = () => {
+    const dur = 12;
+    const hRate = Number(hourlyRate) || 0;
+    const r12 = Number(default12hRate) || 0;
+    const defaultVal = hRate > 0 ? dur * hRate : r12;
     setExtractedShifts((prev) => [
       ...prev,
       {
@@ -162,11 +226,11 @@ export function OcrScannerView({
         date: `${referenceMonth}-01`,
         startTime: '07:00',
         endTime: '19:00',
-        durationHours: 12,
-        title: 'Plantão',
-        locationName: customLocationName.trim() || 'Hospital',
+        durationHours: dur,
+        title: 'Turno',
+        locationName: customLocationName.trim() || 'Local',
         shiftType: 'diurno',
-        value: Number(default12hRate) || 0,
+        value: defaultVal,
         professionalName: filterName.trim(),
         notes: '',
         confidence: 'alta',
@@ -184,6 +248,14 @@ export function OcrScannerView({
       extractedShifts
         .filter((s) => s.selected)
         .reduce((acc, s) => acc + (Number(s.value) || 0), 0),
+    [extractedShifts]
+  );
+
+  const selectedTotalHours = useMemo(
+    () =>
+      extractedShifts
+        .filter((s) => s.selected)
+        .reduce((acc, s) => acc + (Number(s.durationHours) || 0), 0),
     [extractedShifts]
   );
 
@@ -236,7 +308,7 @@ export function OcrScannerView({
               Leitura Inteligente de Escala (OCR)
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Envie foto, print ou PDF da escala hospitalar para extrair datas, horários e valores automaticamente.
+              Envie foto, print ou PDF da escala (hospitalar, operacional ou semanal) para extrair datas, horários e horas.
             </p>
           </div>
           <button
@@ -260,7 +332,7 @@ export function OcrScannerView({
         </div>
 
         {/* Parameters Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Mês de Referência
@@ -281,7 +353,7 @@ export function OcrScannerView({
               type="text"
               value={filterName}
               onChange={(e) => setFilterName(e.target.value)}
-              placeholder="Ex: Dr. Lucas / Munaier"
+              placeholder="Ex: LUCAS / Dr. João"
               className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
@@ -302,6 +374,20 @@ export function OcrScannerView({
                 </option>
               ))}
             </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Valor / Hora (R$)
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={hourlyRate}
+              onChange={(e) => setHourlyRate(e.target.value)}
+              className="w-full px-3 py-2 text-xs font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
           </div>
 
           <div>
@@ -435,7 +521,7 @@ export function OcrScannerView({
                 Revisão dos Plantões Extraídos ({selectedCount} selecionados)
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                Total selecionado: {formatBRL(selectedTotalValue)} · Edite qualquer campo antes de importar
+                {selectedTotalHours.toFixed(1)}h selecionadas · Total: {formatBRL(selectedTotalValue)} · Edite qualquer campo antes de importar
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -479,8 +565,9 @@ export function OcrScannerView({
                   <th className="py-2.5 px-3">Início</th>
                   <th className="py-2.5 px-3">Fim</th>
                   <th className="py-2.5 px-3">Horas</th>
-                  <th className="py-2.5 px-3">Local / Hospital</th>
+                  <th className="py-2.5 px-3">Local</th>
                   <th className="py-2.5 px-3">Setor / Título</th>
+                  <th className="py-2.5 px-3">Profissional</th>
                   <th className="py-2.5 px-3">Tipo</th>
                   <th className="py-2.5 px-3">Valor (R$)</th>
                   <th className="py-2.5 px-3">Confiança</th>
@@ -547,7 +634,7 @@ export function OcrScannerView({
                         type="text"
                         value={row.locationName}
                         onChange={(e) => updateRow(row.tempId, { locationName: e.target.value })}
-                        className="w-36 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-transparent text-slate-900 dark:text-slate-100"
+                        className="w-32 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-transparent text-slate-900 dark:text-slate-100"
                       />
                     </td>
                     <td className="py-2 px-2">
@@ -556,6 +643,14 @@ export function OcrScannerView({
                         value={row.title}
                         onChange={(e) => updateRow(row.tempId, { title: e.target.value })}
                         className="w-32 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-transparent text-slate-900 dark:text-slate-100"
+                      />
+                    </td>
+                    <td className="py-2 px-2">
+                      <input
+                        type="text"
+                        value={row.professionalName}
+                        onChange={(e) => updateRow(row.tempId, { professionalName: e.target.value })}
+                        className="w-28 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-transparent text-slate-900 dark:text-slate-100"
                       />
                     </td>
                     <td className="py-2 px-2">
