@@ -1,0 +1,239 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and professional metadata for ShiftLog Web.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the user.",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Full display name of the user.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Profile avatar URL.",
+          "maxLength": 1000
+        },
+        "specialty": {
+          "type": "string",
+          "description": "Medical or operational specialty.",
+          "maxLength": 100
+        },
+        "registryCode": {
+          "type": "string",
+          "description": "Professional registration code such as CRM or COREN.",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": ["uid", "email", "displayName", "photoURL", "specialty", "registryCode", "createdAt", "updatedAt"]
+    },
+    "Location": {
+      "title": "Location",
+      "description": "Hospital, clinic, or workplace with default shift rates and visual tag color.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the user who owns this location.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the hospital, clinic, or facility.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "city": {
+          "type": "string",
+          "description": "City or unit address.",
+          "maxLength": 80
+        },
+        "default12hRate": {
+          "type": "number",
+          "description": "Default compensation in BRL for a 12-hour shift."
+        },
+        "default24hRate": {
+          "type": "number",
+          "description": "Default compensation in BRL for a 24-hour shift."
+        },
+        "color": {
+          "type": "string",
+          "description": "Hex color code for calendar display.",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "notes": {
+          "type": "string",
+          "description": "Additional workplace notes.",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["ownerId", "name", "city", "default12hRate", "default24hRate", "color", "notes", "createdAt", "updatedAt"]
+    },
+    "Shift": {
+      "title": "Shift",
+      "description": "A logged or scheduled work shift with duration, payment status, and source tracking.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the user who owns this shift.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Shift title or department/sector (e.g., Pronto-Socorro, UTI Adulto).",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "locationId": {
+          "type": "string",
+          "description": "Optional reference ID to a document in /locations, or empty string.",
+          "maxLength": 128
+        },
+        "locationName": {
+          "type": "string",
+          "description": "Display name of the hospital or workplace.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "date": {
+          "type": "string",
+          "description": "Shift start date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "startTime": {
+          "type": "string",
+          "description": "Start time in HH:MM 24h format.",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^\\d{2}:\\d{2}$"
+        },
+        "endTime": {
+          "type": "string",
+          "description": "End time in HH:MM 24h format.",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^\\d{2}:\\d{2}$"
+        },
+        "durationHours": {
+          "type": "number",
+          "description": "Total duration of the shift in hours."
+        },
+        "shiftType": {
+          "type": "string",
+          "description": "Category of shift.",
+          "enum": ["diurno", "noturno", "24h", "sobreaviso", "extra"]
+        },
+        "value": {
+          "type": "number",
+          "description": "Monetary compensation in BRL."
+        },
+        "paymentStatus": {
+          "type": "string",
+          "description": "Current payment status of the shift.",
+          "enum": ["pendente", "pago", "cancelado"]
+        },
+        "paidAt": {
+          "type": "string",
+          "description": "Date payment was received (YYYY-MM-DD) or empty string.",
+          "maxLength": 10
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional notes or observations.",
+          "maxLength": 1000
+        },
+        "source": {
+          "type": "string",
+          "description": "How the shift was created.",
+          "enum": ["manual", "ocr"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "locationId",
+        "locationName",
+        "date",
+        "startTime",
+        "endTime",
+        "durationHours",
+        "shiftType",
+        "value",
+        "paymentStatus",
+        "paidAt",
+        "notes",
+        "source",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile documents keyed by Firebase Auth UID."
+    },
+    "/locations/{locationId}": {
+      "schema": { "$ref": "#/entities/Location" },
+      "description": "Saved hospitals, clinics, and workplaces per user."
+    },
+    "/shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/Shift" },
+      "description": "User shift logs, schedules, and payment records."
+    }
+  }
+}

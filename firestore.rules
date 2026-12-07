@@ -1,0 +1,236 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'photoURL', 'specialty', 'registryCode', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoURL', 'specialty', 'registryCode', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.email is string
+        && data.email.size() <= 254
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.photoURL is string
+        && data.photoURL.size() <= 1000
+        && data.specialty is string
+        && data.specialty.size() <= 100
+        && data.registryCode is string
+        && data.registryCode.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLocation(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'city', 'default12hRate', 'default24hRate', 'color', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'city', 'default12hRate', 'default24hRate', 'color', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.city is string
+        && data.city.size() <= 80
+        && (data.default12hRate is int || data.default12hRate is float)
+        && data.default12hRate >= 0
+        && data.default12hRate <= 1000000
+        && (data.default24hRate is int || data.default24hRate is float)
+        && data.default24hRate >= 0
+        && data.default24hRate <= 1000000
+        && data.color is string
+        && data.color.size() == 7
+        && data.color.matches('^#[0-9a-fA-F]{6}$')
+        && data.notes is string
+        && data.notes.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShift(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'locationId', 'locationName', 'date', 'startTime', 'endTime',
+          'durationHours', 'shiftType', 'value', 'paymentStatus', 'paidAt', 'notes', 'source',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'locationId', 'locationName', 'date', 'startTime', 'endTime',
+          'durationHours', 'shiftType', 'value', 'paymentStatus', 'paidAt', 'notes', 'source',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.locationId is string
+        && data.locationId.size() <= 128
+        && (data.locationId == '' || isValidId(data.locationId))
+        && data.locationName is string
+        && data.locationName.size() >= 1
+        && data.locationName.size() <= 120
+        && data.date is string
+        && data.date.size() == 10
+        && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.startTime is string
+        && data.startTime.size() == 5
+        && data.startTime.matches('^\\d{2}:\\d{2}$')
+        && data.endTime is string
+        && data.endTime.size() == 5
+        && data.endTime.matches('^\\d{2}:\\d{2}$')
+        && (data.durationHours is int || data.durationHours is float)
+        && data.durationHours > 0
+        && data.durationHours <= 48
+        && data.shiftType is string
+        && data.shiftType in ['diurno', 'noturno', '24h', 'sobreaviso', 'extra']
+        && (data.value is int || data.value is float)
+        && data.value >= 0
+        && data.value <= 1000000
+        && data.paymentStatus is string
+        && data.paymentStatus in ['pendente', 'pago', 'cancelado']
+        && data.paidAt is string
+        && (data.paidAt == '' || (data.paidAt.size() == 10 && data.paidAt.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        && data.notes is string
+        && data.notes.size() <= 1000
+        && data.source is string
+        && data.source in ['manual', 'ocr']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function hasValidOptionalLocationRef(locationId) {
+      return locationId == '' || (
+        exists(/databases/$(database)/documents/locations/$(locationId))
+        && get(/databases/$(database)/documents/locations/$(locationId)).data.ownerId == request.auth.uid
+      );
+    }
+
+    // --- Collection: /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'photoURL', 'specialty', 'registryCode', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // --- Collection: /locations/{locationId} ---
+    match /locations/{locationId} {
+      allow get: if isSignedIn() && isValidId(locationId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(locationId)
+        && isValidLocation(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(locationId)
+        && existing().ownerId == request.auth.uid
+        && isValidLocation(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'city', 'default12hRate', 'default24hRate', 'color', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser()
+        && isValidId(locationId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // --- Collection: /shifts/{shiftId} ---
+    match /shifts/{shiftId} {
+      allow get: if isSignedIn() && isValidId(shiftId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(shiftId)
+        && isValidShift(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && hasValidOptionalLocationRef(incoming().locationId);
+      allow update: if isVerifiedUser()
+        && isValidId(shiftId)
+        && existing().ownerId == request.auth.uid
+        && existing().paymentStatus != 'cancelado'
+        && isValidShift(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().source == existing().source
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && hasValidOptionalLocationRef(incoming().locationId)
+        && (
+          // Action 1: Toggle or update payment status
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'paymentStatus', 'paidAt', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 2: Edit shift details
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'locationId', 'locationName', 'date', 'startTime', 'endTime',
+              'durationHours', 'shiftType', 'value', 'paymentStatus', 'paidAt', 'notes', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(shiftId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "ShiftLog Web",
+  "description": "Gestão inteligente de plantões médicos e escalas com calendário interativo, leitura OCR de escalas via IA, controle financeiro e exportação de relatórios em PDF e CSV.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
