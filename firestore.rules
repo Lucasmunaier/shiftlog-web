@@ -20,6 +20,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isNumber(v) {
+      return v is int || v is float;
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -31,10 +35,14 @@ service cloud.firestore {
     // --- Entity Validation Blueprints ---
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
-          'uid', 'email', 'displayName', 'photoURL', 'specialty', 'registryCode', 'createdAt', 'updatedAt'
+          'uid', 'email', 'displayName', 'photoURL', 'workerName', 'currency',
+          'onboardingCompleted', 'theme', 'activeClockJobId', 'activeClockStartMillis',
+          'activeClockBreakMinutes', 'activeBreakStartMillis', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'email', 'displayName', 'photoURL', 'specialty', 'registryCode', 'createdAt', 'updatedAt'
+          'uid', 'email', 'displayName', 'photoURL', 'workerName', 'currency',
+          'onboardingCompleted', 'theme', 'activeClockJobId', 'activeClockStartMillis',
+          'activeClockBreakMinutes', 'activeBreakStartMillis', 'createdAt', 'updatedAt'
         ])
         && data.uid is string
         && data.uid == userId
@@ -47,20 +55,48 @@ service cloud.firestore {
         && data.displayName.size() <= 120
         && data.photoURL is string
         && data.photoURL.size() <= 1000
-        && data.specialty is string
-        && data.specialty.size() <= 100
-        && data.registryCode is string
-        && data.registryCode.size() <= 40
+        && data.workerName is string
+        && data.workerName.size() <= 120
+        && data.currency is string
+        && data.currency in ['EUR', 'GBP', 'USD', 'BRL', 'AUD', 'CAD']
+        && data.onboardingCompleted is bool
+        && data.theme is string
+        && data.theme in ['dark', 'light']
+        && data.activeClockJobId is string
+        && data.activeClockJobId.size() <= 128
+        && (data.activeClockJobId == '' || isValidId(data.activeClockJobId))
+        && isNumber(data.activeClockStartMillis)
+        && data.activeClockStartMillis >= 0
+        && isNumber(data.activeClockBreakMinutes)
+        && data.activeClockBreakMinutes >= 0
+        && data.activeClockBreakMinutes <= 1440
+        && isNumber(data.activeBreakStartMillis)
+        && data.activeBreakStartMillis >= 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    function isValidLocation(data) {
+    function isLegacyUserProfile() {
+      return !existing().keys().hasAll([
+          'uid', 'email', 'displayName', 'photoURL', 'workerName', 'currency',
+          'onboardingCompleted', 'theme', 'activeClockJobId', 'activeClockStartMillis',
+          'activeClockBreakMinutes', 'activeBreakStartMillis', 'createdAt', 'updatedAt'
+        ])
+        || !existing().keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoURL', 'workerName', 'currency',
+          'onboardingCompleted', 'theme', 'activeClockJobId', 'activeClockStartMillis',
+          'activeClockBreakMinutes', 'activeBreakStartMillis', 'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function isValidJob(data) {
       return data.keys().hasAll([
-          'ownerId', 'name', 'city', 'default12hRate', 'default24hRate', 'color', 'notes', 'createdAt', 'updatedAt'
+          'ownerId', 'name', 'initials', 'hourlyRate', 'defaultBreakMinutes',
+          'unpaidBreak', 'color', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'name', 'city', 'default12hRate', 'default24hRate', 'color', 'notes', 'createdAt', 'updatedAt'
+          'ownerId', 'name', 'initials', 'hourlyRate', 'defaultBreakMinutes',
+          'unpaidBreak', 'color', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string
         && data.ownerId == request.auth.uid
@@ -68,46 +104,51 @@ service cloud.firestore {
         && data.name is string
         && data.name.size() >= 1
         && data.name.size() <= 120
-        && data.city is string
-        && data.city.size() <= 80
-        && (data.default12hRate is int || data.default12hRate is float)
-        && data.default12hRate >= 0
-        && data.default12hRate <= 1000000
-        && (data.default24hRate is int || data.default24hRate is float)
-        && data.default24hRate >= 0
-        && data.default24hRate <= 1000000
+        && data.initials is string
+        && data.initials.size() >= 1
+        && data.initials.size() <= 3
+        && isNumber(data.hourlyRate)
+        && data.hourlyRate >= 0
+        && data.hourlyRate <= 100000
+        && isNumber(data.defaultBreakMinutes)
+        && data.defaultBreakMinutes >= 0
+        && data.defaultBreakMinutes <= 480
+        && data.unpaidBreak is bool
         && data.color is string
         && data.color.size() == 7
         && data.color.matches('^#[0-9a-fA-F]{6}$')
-        && data.notes is string
-        && data.notes.size() <= 500
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidShift(data) {
       return data.keys().hasAll([
-          'ownerId', 'title', 'locationId', 'locationName', 'date', 'startTime', 'endTime',
-          'durationHours', 'shiftType', 'value', 'paymentStatus', 'paidAt', 'notes', 'source',
-          'createdAt', 'updatedAt'
+          'ownerId', 'jobId', 'jobName', 'jobInitials', 'jobColor', 'date',
+          'startTime', 'endTime', 'startMillis', 'endMillis', 'breakMinutes',
+          'unpaidBreak', 'hourlyRate', 'tips', 'rawMinutes', 'paidMinutes',
+          'basePay', 'totalPay', 'notes', 'source', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'title', 'locationId', 'locationName', 'date', 'startTime', 'endTime',
-          'durationHours', 'shiftType', 'value', 'paymentStatus', 'paidAt', 'notes', 'source',
-          'createdAt', 'updatedAt'
+          'ownerId', 'jobId', 'jobName', 'jobInitials', 'jobColor', 'date',
+          'startTime', 'endTime', 'startMillis', 'endMillis', 'breakMinutes',
+          'unpaidBreak', 'hourlyRate', 'tips', 'rawMinutes', 'paidMinutes',
+          'basePay', 'totalPay', 'notes', 'source', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string
         && data.ownerId == request.auth.uid
         && isValidId(data.ownerId)
-        && data.title is string
-        && data.title.size() >= 1
-        && data.title.size() <= 120
-        && data.locationId is string
-        && data.locationId.size() <= 128
-        && (data.locationId == '' || isValidId(data.locationId))
-        && data.locationName is string
-        && data.locationName.size() >= 1
-        && data.locationName.size() <= 120
+        && data.jobId is string
+        && data.jobId.size() <= 128
+        && (data.jobId == '' || isValidId(data.jobId))
+        && data.jobName is string
+        && data.jobName.size() >= 1
+        && data.jobName.size() <= 120
+        && data.jobInitials is string
+        && data.jobInitials.size() >= 1
+        && data.jobInitials.size() <= 3
+        && data.jobColor is string
+        && data.jobColor.size() == 7
+        && data.jobColor.matches('^#[0-9a-fA-F]{6}$')
         && data.date is string
         && data.date.size() == 10
         && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
@@ -117,30 +158,59 @@ service cloud.firestore {
         && data.endTime is string
         && data.endTime.size() == 5
         && data.endTime.matches('^\\d{2}:\\d{2}$')
-        && (data.durationHours is int || data.durationHours is float)
-        && data.durationHours > 0
-        && data.durationHours <= 48
-        && data.shiftType is string
-        && data.shiftType in ['diurno', 'noturno', '24h', 'sobreaviso', 'extra']
-        && (data.value is int || data.value is float)
-        && data.value >= 0
-        && data.value <= 1000000
-        && data.paymentStatus is string
-        && data.paymentStatus in ['pendente', 'pago', 'cancelado']
-        && data.paidAt is string
-        && (data.paidAt == '' || (data.paidAt.size() == 10 && data.paidAt.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        && isNumber(data.startMillis)
+        && data.startMillis > 0
+        && isNumber(data.endMillis)
+        && data.endMillis >= data.startMillis
+        && isNumber(data.breakMinutes)
+        && data.breakMinutes >= 0
+        && data.breakMinutes <= 480
+        && data.unpaidBreak is bool
+        && isNumber(data.hourlyRate)
+        && data.hourlyRate >= 0
+        && data.hourlyRate <= 100000
+        && isNumber(data.tips)
+        && data.tips >= 0
+        && data.tips <= 100000
+        && isNumber(data.rawMinutes)
+        && data.rawMinutes >= 0
+        && data.rawMinutes <= 2880
+        && isNumber(data.paidMinutes)
+        && data.paidMinutes >= 0
+        && data.paidMinutes <= data.rawMinutes
+        && isNumber(data.basePay)
+        && data.basePay >= 0
+        && data.basePay <= 1000000
+        && isNumber(data.totalPay)
+        && data.totalPay >= 0
+        && data.totalPay <= 1000000
         && data.notes is string
         && data.notes.size() <= 1000
         && data.source is string
-        && data.source in ['manual', 'ocr']
+        && data.source in ['manual', 'clock', 'ocr']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    function hasValidOptionalLocationRef(locationId) {
-      return locationId == '' || (
-        exists(/databases/$(database)/documents/locations/$(locationId))
-        && get(/databases/$(database)/documents/locations/$(locationId)).data.ownerId == request.auth.uid
+    function isLegacyShift() {
+      return !existing().keys().hasAll([
+          'ownerId', 'jobId', 'jobName', 'jobInitials', 'jobColor', 'date',
+          'startTime', 'endTime', 'startMillis', 'endMillis', 'breakMinutes',
+          'unpaidBreak', 'hourlyRate', 'tips', 'rawMinutes', 'paidMinutes',
+          'basePay', 'totalPay', 'notes', 'source', 'createdAt', 'updatedAt'
+        ])
+        || !existing().keys().hasOnly([
+          'ownerId', 'jobId', 'jobName', 'jobInitials', 'jobColor', 'date',
+          'startTime', 'endTime', 'startMillis', 'endMillis', 'breakMinutes',
+          'unpaidBreak', 'hourlyRate', 'tips', 'rawMinutes', 'paidMinutes',
+          'basePay', 'totalPay', 'notes', 'source', 'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function hasValidOptionalJobRef(jobId) {
+      return jobId == '' || (
+        exists(/databases/$(database)/documents/jobs/$(jobId))
+        && get(/databases/$(database)/documents/jobs/$(jobId)).data.ownerId == request.auth.uid
       );
     }
 
@@ -153,42 +223,57 @@ service cloud.firestore {
         && request.auth.uid == userId
         && isValidUserProfile(incoming(), userId)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && hasValidOptionalJobRef(incoming().activeClockJobId);
       allow update: if isVerifiedUser()
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidUserProfile(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().email == existing().email
-        && incoming().createdAt == existing().createdAt
+        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && (!('email' in existing()) || incoming().email == existing().email)
+        && (!('createdAt' in existing())
+          ? incoming().createdAt == request.time
+          : incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'photoURL', 'specialty', 'registryCode', 'updatedAt'
-        ]);
+        && hasValidOptionalJobRef(incoming().activeClockJobId)
+        && (
+          // One-time migration for legacy user profile documents missing new schema fields
+          isLegacyUserProfile()
+          ||
+          // Action 1: Onboarding / Settings update
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'photoURL', 'workerName', 'currency', 'onboardingCompleted', 'theme', 'updatedAt'
+          ])
+          ||
+          // Action 2: Live Clock In / Break / Clock Out state update
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'activeClockJobId', 'activeClockStartMillis', 'activeClockBreakMinutes', 'activeBreakStartMillis', 'updatedAt'
+          ])
+        );
       allow delete: if false;
     }
 
-    // --- Collection: /locations/{locationId} ---
-    match /locations/{locationId} {
-      allow get: if isSignedIn() && isValidId(locationId) && existing().ownerId == request.auth.uid;
+    // --- Collection: /jobs/{jobId} ---
+    match /jobs/{jobId} {
+      allow get: if isSignedIn() && isValidId(jobId) && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
       allow create: if isVerifiedUser()
-        && isValidId(locationId)
-        && isValidLocation(incoming())
+        && isValidId(jobId)
+        && isValidJob(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
-        && isValidId(locationId)
+        && isValidId(jobId)
         && existing().ownerId == request.auth.uid
-        && isValidLocation(incoming())
+        && isValidJob(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'city', 'default12hRate', 'default24hRate', 'color', 'notes', 'updatedAt'
+          'name', 'initials', 'hourlyRate', 'defaultBreakMinutes', 'unpaidBreak', 'color', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser()
-        && isValidId(locationId)
+        && isValidId(jobId)
         && existing().ownerId == request.auth.uid;
     }
 
@@ -201,32 +286,25 @@ service cloud.firestore {
         && isValidShift(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && hasValidOptionalLocationRef(incoming().locationId);
+        && hasValidOptionalJobRef(incoming().jobId);
       allow update: if isVerifiedUser()
         && isValidId(shiftId)
         && existing().ownerId == request.auth.uid
-        && existing().paymentStatus != 'cancelado'
         && isValidShift(incoming())
         && incoming().ownerId == existing().ownerId
-        && incoming().source == existing().source
-        && incoming().createdAt == existing().createdAt
+        && (!('source' in existing()) || incoming().source == existing().source)
+        && (!('createdAt' in existing())
+          ? incoming().createdAt == request.time
+          : incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
-        && hasValidOptionalLocationRef(incoming().locationId)
+        && hasValidOptionalJobRef(incoming().jobId)
         && (
-          // Action 1: Toggle or update payment status
-          (
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'paymentStatus', 'paidAt', 'updatedAt'
-            ])
-          )
-          ||
-          // Action 2: Edit shift details
-          (
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'locationId', 'locationName', 'date', 'startTime', 'endTime',
-              'durationHours', 'shiftType', 'value', 'paymentStatus', 'paidAt', 'notes', 'updatedAt'
-            ])
-          )
+          isLegacyShift()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'jobId', 'jobName', 'jobInitials', 'jobColor', 'date', 'startTime', 'endTime',
+            'startMillis', 'endMillis', 'breakMinutes', 'unpaidBreak', 'hourlyRate', 'tips',
+            'rawMinutes', 'paidMinutes', 'basePay', 'totalPay', 'notes', 'updatedAt'
+          ])
         );
       allow delete: if isVerifiedUser()
         && isValidId(shiftId)

@@ -1,37 +1,55 @@
-export type ShiftType = 'diurno' | 'noturno' | '24h' | 'sobreaviso' | 'extra';
-export type PaymentStatus = 'pendente' | 'pago' | 'cancelado';
-export type ShiftSource = 'manual' | 'ocr';
-export type AppTab = 'calendar' | 'ocr' | 'reports' | 'locations';
+export type CurrencyCode = 'EUR' | 'GBP' | 'USD' | 'BRL' | 'AUD' | 'CAD';
+export type ThemeMode = 'dark' | 'light';
+export type ShiftSource = 'manual' | 'clock' | 'ocr';
+export type AppTab = 'clock' | 'jobs' | 'calendar' | 'report' | 'settings';
 
-export const SHIFT_TYPE_LABELS: Record<ShiftType, string> = {
-  diurno: 'Diurno',
-  noturno: 'Noturno',
-  '24h': '24 Horas',
-  sobreaviso: 'Sobreaviso',
-  extra: 'Extra',
+export interface CurrencyConfig {
+  code: CurrencyCode;
+  symbol: string;
+  label: string;
+  locale: string;
+}
+
+export const CURRENCIES: CurrencyConfig[] = [
+  { code: 'EUR', symbol: '€', label: '€ EUR', locale: 'pt-PT' },
+  { code: 'GBP', symbol: '£', label: '£ GBP', locale: 'en-GB' },
+  { code: 'USD', symbol: '$', label: '$ USD', locale: 'en-US' },
+  { code: 'BRL', symbol: 'R$', label: 'R$ BRL', locale: 'pt-BR' },
+  { code: 'AUD', symbol: 'A$', label: 'A$ AUD', locale: 'en-AU' },
+  { code: 'CAD', symbol: 'C$', label: 'C$ CAD', locale: 'en-CA' },
+];
+
+export const CURRENCY_MAP: Record<CurrencyCode, CurrencyConfig> = {
+  EUR: CURRENCIES[0],
+  GBP: CURRENCIES[1],
+  USD: CURRENCIES[2],
+  BRL: CURRENCIES[3],
+  AUD: CURRENCIES[4],
+  CAD: CURRENCIES[5],
 };
 
-export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
-  pendente: 'Pendente',
-  pago: 'Pago',
-  cancelado: 'Cancelado',
-};
+export const JOB_COLORS = [
+  '#2979FF',
+  '#34D399',
+  '#F472B6',
+  '#FBBF24',
+  '#60A5FA',
+  '#A78BFA',
+  '#F87171',
+  '#2DD4BF',
+];
 
 export const SCHEMA_LIMITS = {
   ID_PATTERN: /^[a-zA-Z0-9_-]+$/,
   DATE_PATTERN: /^\d{4}-\d{2}-\d{2}$/,
   TIME_PATTERN: /^\d{2}:\d{2}$/,
   HEX_COLOR_PATTERN: /^#[0-9a-fA-F]{6}$/,
-  USER_NAME_MAX: 120,
-  USER_SPECIALTY_MAX: 100,
-  USER_REGISTRY_MAX: 40,
-  LOCATION_NAME_MAX: 120,
-  LOCATION_CITY_MAX: 80,
-  LOCATION_NOTES_MAX: 500,
-  SHIFT_TITLE_MAX: 120,
-  SHIFT_NOTES_MAX: 1000,
-  MAX_VALUE: 1000000,
-  MAX_DURATION_HOURS: 48,
+  NAME_MAX: 120,
+  NOTES_MAX: 1000,
+  MAX_HOURLY_RATE: 100000,
+  MAX_TIPS: 100000,
+  MAX_BREAK_MINUTES: 480,
+  MAX_RAW_MINUTES: 2880,
 } as const;
 
 export interface UserProfile {
@@ -39,39 +57,60 @@ export interface UserProfile {
   email: string;
   displayName: string;
   photoURL: string;
-  specialty: string;
-  registryCode: string;
+  workerName: string;
+  currency: CurrencyCode;
+  onboardingCompleted: boolean;
+  theme: ThemeMode;
+  activeClockJobId: string;
+  activeClockStartMillis: number;
+  activeClockBreakMinutes: number;
+  activeBreakStartMillis: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
 
-export interface Location {
+export interface Job {
   id: string;
   ownerId: string;
   name: string;
-  city: string;
-  default12hRate: number;
-  default24hRate: number;
+  initials: string;
+  hourlyRate: number;
+  defaultBreakMinutes: number;
+  unpaidBreak: boolean;
   color: string;
-  notes: string;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface JobInput {
+  name: string;
+  initials: string;
+  hourlyRate: number;
+  defaultBreakMinutes: number;
+  unpaidBreak: boolean;
+  color: string;
 }
 
 export interface Shift {
   id: string;
   ownerId: string;
-  title: string;
-  locationId: string;
-  locationName: string;
+  jobId: string;
+  jobName: string;
+  jobInitials: string;
+  jobColor: string;
   date: string;
   startTime: string;
   endTime: string;
-  durationHours: number;
-  shiftType: ShiftType;
-  value: number;
-  paymentStatus: PaymentStatus;
-  paidAt: string;
+  startMillis: number;
+  endMillis: number;
+  breakMinutes: number;
+  unpaidBreak: boolean;
+  hourlyRate: number;
+  tips: number;
+  rawMinutes: number;
+  paidMinutes: number;
+  basePay: number;
+  totalPay: number;
   notes: string;
   source: ShiftSource;
   createdAt?: unknown;
@@ -79,49 +118,40 @@ export interface Shift {
 }
 
 export interface ShiftInput {
-  title: string;
-  locationId: string;
-  locationName: string;
+  jobId: string;
+  jobName: string;
+  jobInitials: string;
+  jobColor: string;
   date: string;
   startTime: string;
   endTime: string;
-  durationHours: number;
-  shiftType: ShiftType;
-  value: number;
-  paymentStatus: PaymentStatus;
-  paidAt: string;
+  startMillis: number;
+  endMillis: number;
+  breakMinutes: number;
+  unpaidBreak: boolean;
+  hourlyRate: number;
+  tips: number;
+  rawMinutes: number;
+  paidMinutes: number;
+  basePay: number;
+  totalPay: number;
   notes: string;
   source: ShiftSource;
 }
 
-export interface LocationInput {
-  name: string;
-  city: string;
-  default12hRate: number;
-  default24hRate: number;
-  color: string;
-  notes: string;
-}
-
-export interface OcrExtractedShift {
+export interface OcrScannedShift {
   tempId: string;
   selected: boolean;
   date: string;
   startTime: string;
   endTime: string;
-  durationHours: number;
-  title: string;
-  locationName: string;
-  shiftType: ShiftType;
-  value: number;
-  professionalName: string;
   notes: string;
   confidence: 'alta' | 'media' | 'baixa';
 }
 
-export interface OcrScheduleResponse {
+export interface ScanRosterResponse {
   detectedLocation: string;
   detectedMonth: string;
   warnings: string[];
-  shifts: Array<Omit<OcrExtractedShift, 'tempId' | 'selected'>>;
+  shifts: Array<Omit<OcrScannedShift, 'tempId' | 'selected'>>;
 }

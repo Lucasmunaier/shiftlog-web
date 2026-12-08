@@ -12,12 +12,9 @@ export const ALLOWED_MIME_TYPES = new Set([
 export interface OcrRequestPayload {
   fileData?: unknown;
   mimeType?: unknown;
+  workerName?: unknown;
   referenceMonth?: unknown;
-  filterName?: unknown;
   defaultLocation?: unknown;
-  hourlyRate?: unknown;
-  default12hRate?: unknown;
-  default24hRate?: unknown;
 }
 
 export class OcrValidationError extends Error {
@@ -65,76 +62,58 @@ function normalizeTime(raw: unknown, fallback: string): string {
 }
 
 export async function processScheduleOcr(body: OcrRequestPayload) {
-  const {
-    fileData,
-    mimeType,
-    referenceMonth,
-    filterName,
-    defaultLocation,
-    hourlyRate,
-    default12hRate,
-    default24hRate,
-  } = body ?? {};
+  const { fileData, mimeType, workerName, referenceMonth, defaultLocation } = body ?? {};
 
   if (typeof fileData !== 'string' || !fileData.trim()) {
-    throw new OcrValidationError('Arquivo não enviado para leitura OCR.', 400);
+    throw new OcrValidationError('Imagem ou PDF da escala não enviado.', 400);
   }
 
   if (typeof mimeType !== 'string' || !ALLOWED_MIME_TYPES.has(mimeType)) {
     throw new OcrValidationError(
-      'Formato não suportado. Envie uma imagem (PNG, JPG, WEBP) ou PDF.',
+      'Formato não suportado. Envie uma foto (PNG, JPG, WEBP) ou PDF.',
       400
     );
   }
 
-  const base64Clean = fileData.includes(',') ? fileData.split(',')[1] : fileData;
-  const ai = getGeminiClient();
-
+  const targetWorker = typeof workerName === 'string' ? workerName.trim() : '';
   const currentYearMonth =
     typeof referenceMonth === 'string' && /^\d{4}-\d{2}$/.test(referenceMonth)
       ? referenceMonth
       : new Date().toISOString().slice(0, 7);
 
-  const filterInstruction =
-    typeof filterName === 'string' && filterName.trim()
-      ? `FOCO NO PROFISSIONAL: A escala contém vários nomes/linhas. Extraia EXCLUSIVAMENTE os turnos atribuídos a "${filterName.trim()}" (correspondência aproximada, ignorando maiúsculas/minúsculas). IGNORE todos os outros colaboradores e IGNORE dias marcados como "OFF" ou "0" horas. Se não encontrar esse nome, retorne lista vazia e explique em warnings.`
-      : `Se houver múltiplos profissionais na escala, extraia todos os turnos ativos (ignorando células "OFF", folga ou "0" horas), preenchendo o campo professionalName quando visível.`;
+  const filterRule = targetWorker
+    ? `FILTRO OBRIGATÓRIO DE FUNCIONÁRIO:
+Procure EXCLUSIVAMENTE pela linha ou seção correspondente ao trabalhador "${targetWorker}" (tolerando diferenças de maiúsculas/minúsculas, acentos, primeiro nome ou sobrenome abreviado).
+- IGNORE completamente todos os outros funcionários da tabela.
+- Se "${targetWorker}" não aparecer na escala, retorne shifts: [] e adicione um aviso claro em warnings.`
+    : `Extraia todos os turnos ativos identificados na escala, preenchendo o nome do colaborador em notes quando visível.`;
 
   const locationHint =
     typeof defaultLocation === 'string' && defaultLocation.trim()
-      ? `Se o nome da empresa/hospital/estabelecimento não estiver explícito no documento, utilize "${defaultLocation.trim()}".`
-      : `Identifique o nome do estabelecimento, restaurante, empresa ou hospital no canto superior ou cabeçalho (ex: "COQBULL"); se ausente, use "Escala Importada".`;
+      ? `Se o nome do restaurante/empresa não aparecer no cabeçalho da folha, use "${defaultLocation.trim()}".`
+      : `Extraia o nome do restaurante/empresa exibido no cabeçalho da folha (ex: "COQBULL"); se não houver, retorne vazio.`;
 
-  const rateHour = Number(hourlyRate) > 0 ? Number(hourlyRate) : 0;
-  const rate12h = Number(default12hRate) > 0 ? Number(default12hRate) : 0;
-  const rate24h = Number(default24hRate) > 0 ? Number(default24hRate) : 0;
+  const promptText = `Você é um especialista em OCR e leitura estruturada de escalas de trabalho (restaurantes, hospitalidade, bares, varejo e saúde na Irlanda e no mundo).
 
-  const promptText = `Você é um especialista em OCR e leitura estruturada de planilhas e escalas de trabalho/plantão (médicas, operacionais, restaurantes, eventos).
+Analise a imagem/PDF anexada da escala e extraia os turnos em JSON estrito.
 
-Analise cuidadosamente a imagem/PDF anexada e extraia TODOS os turnos/plantões ativos encontrados.
+${filterRule}
 
-Regras rigorosas de leitura:
-1. **Planilhas semanais/mensais em grade**:
-   - Observe o cabeçalho das colunas (ex.: "Monday 7-Nov-26", "Tuesday 8-Nov-26", etc.). Converta datas como "7-Nov-26" para "2026-11-07" (formato YYYY-MM-DD). Se só houver o dia (ex: 05, 12) sem mês/ano, use "${currentYearMonth}".
-   - Se houver linhas de seção (ex: "Prep chef", "KP'S SECTION", "UTI Adulto"), use o nome da seção correspondente como \`title\` (ou "Turno - [Seção]").
-   - IGNORE completamente células marcadas como "OFF", "FOLGA", "-", vazio ou com "0" horas.
-2. **Horários e Duração**:
-   - Converta formatos abreviados como "17-23" → startTime: "17:00", endTime: "23:00".
-   - IMPORTANTE: Se o término for "24" ou "24:00" (ex: "17-24", "12-24"), converta endTime para "00:00" e calcule corretamente durationHours (17-24 = 7 horas, 12-24 = 12 horas).
-   - Padrões hospitalares: SD/Dia ("07:00"–"19:00", diurno), SN/Noite ("19:00"–"07:00", noturno), 24h ("07:00"–"07:00", 24h), Sobreaviso (sobreaviso).
-   - Se a planilha mostrar uma coluna com a quantidade de horas ao lado do horário (ex: "17-23 | 6", "12-24 | 12", "11-18 | 7"), use esse número exato em \`durationHours\`.
-3. **Classificação (\`shiftType\`)**:
-   - Deve ser um de: "diurno", "noturno", "24h", "sobreaviso", "extra".
-   - Se durationHours >= 20, use "24h". Se iniciar às 18:00 ou depois, use "noturno". Caso contrário use "diurno".
-4. **Local (\`locationName\`)**: ${locationHint}
-5. **Filtro**: ${filterInstruction}
-6. **Valor (\`value\`)**:
-   - Se houver valor explícito na planilha, use-o.
-   - Senão, se ${rateHour} > 0, calcule: Math.round(durationHours * ${rateHour} * 100) / 100.
-   - Senão, se durationHours >= 20 e ${rate24h} > 0, use ${rate24h}.
-   - Senão, se ${rate12h} > 0, calcule proporcionalmente: Math.round((durationHours / 12) * ${rate12h} * 100) / 100.
-   - Senão use 0.
-7. **Confiança (\`confidence\`)**: "alta", "media" ou "baixa".`;
+Regras obrigatórias de extração:
+1. **Ignorar folgas e ausências**: IGNORE completamente qualquer dia marcado como "OFF", "DAY OFF", "HOL", "HOLS", "SICK", "AL", "-", vazio ou com "0" horas.
+2. **Datas (YYYY-MM-DD)**:
+   - Leia as datas reais do cabeçalho das colunas (ex: "7-Nov-26" -> "2026-11-07", "Mon 14/12" -> "${currentYearMonth.slice(0, 4)}-12-14").
+   - Se a escala mostrar apenas o dia do mês (ex: "05", "12"), use o mês/ano de referência "${currentYearMonth}".
+3. **Horários (formato 24h HH:mm)**:
+   - Converta formatos abreviados como "17-23" -> startTime: "17:00", endTime: "23:00".
+   - Converta "17-24" ou "12-24" ou "24:00" -> endTime: "00:00".
+   - Converta formatos 12h (ex: "9am - 5:30pm" -> "09:00" e "17:30", "5pm - close" -> "17:00" e "23:30" com aviso em notes).
+4. **Local**: ${locationHint}
+5. **Observações (notes)**: Inclua seção/função da escala quando houver (ex: "Prep chef", "KP'S SECTION", "Floor") se relevante.
+6. **Confiança (confidence)**: "alta", "media" ou "baixa".`;
+
+  const base64Clean = fileData.includes(',') ? fileData.split(',')[1] : fileData;
+  const ai = getGeminiClient();
 
   let response;
   const modelsToTry = ['gemini-4-hydrogen', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
@@ -148,16 +127,16 @@ Regras rigorosas de leitura:
           properties: {
             detectedLocation: {
               type: Type.STRING,
-              description: 'Nome da empresa, hospital ou unidade detectado no cabeçalho.',
+              description: 'Nome do restaurante ou empresa detectado no cabeçalho.',
             },
             detectedMonth: {
               type: Type.STRING,
-              description: 'Mês/ano detectado na escala no formato YYYY-MM.',
+              description: 'Mês/ano detectado na folha em YYYY-MM.',
             },
             warnings: {
               type: Type.ARRAY,
               items: { type: Type.STRING },
-              description: 'Avisos sobre trechos ilegíveis, ambiguidades ou observações.',
+              description: 'Avisos sobre células borradas, horários estimados ou nome não encontrado.',
             },
             shifts: {
               type: Type.ARRAY,
@@ -165,31 +144,15 @@ Regras rigorosas de leitura:
                 type: Type.OBJECT,
                 properties: {
                   date: { type: Type.STRING, description: 'Data no formato YYYY-MM-DD' },
-                  startTime: { type: Type.STRING, description: 'Hora início HH:MM (00:00 a 23:59)' },
-                  endTime: { type: Type.STRING, description: 'Hora fim HH:MM (use 00:00 para meia-noite)' },
-                  durationHours: { type: Type.NUMBER, description: 'Duração em horas (1 a 48)' },
-                  title: { type: Type.STRING, description: 'Setor, função ou título do turno/plantão' },
-                  locationName: { type: Type.STRING, description: 'Estabelecimento, hospital ou local' },
-                  shiftType: {
+                  startTime: { type: Type.STRING, description: 'Hora de início 24h HH:mm' },
+                  endTime: {
                     type: Type.STRING,
-                    description: 'Um de: diurno, noturno, 24h, sobreaviso, extra',
+                    description: 'Hora de término 24h HH:mm (use 00:00 para meia-noite)',
                   },
-                  value: { type: Type.NUMBER, description: 'Valor em reais (BRL)' },
-                  professionalName: { type: Type.STRING, description: 'Nome do profissional se listado' },
-                  notes: { type: Type.STRING, description: 'Observações extras' },
+                  notes: { type: Type.STRING, description: 'Seção, função ou observação' },
                   confidence: { type: Type.STRING, description: 'alta, media ou baixa' },
                 },
-                required: [
-                  'date',
-                  'startTime',
-                  'endTime',
-                  'durationHours',
-                  'title',
-                  'locationName',
-                  'shiftType',
-                  'value',
-                  'confidence',
-                ],
+                required: ['date', 'startTime', 'endTime', 'confidence'],
               },
             },
           },
@@ -198,7 +161,7 @@ Regras rigorosas de leitura:
       };
 
       if (modelName === 'gemini-4-hydrogen') {
-        config.thinkingConfig = { thinkingLevel: ThinkingLevel.MEDIUM };
+        config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
       }
 
       response = await ai.models.generateContent({
@@ -223,7 +186,7 @@ Regras rigorosas de leitura:
       const msg = err instanceof Error ? err.message : String(err);
       const isTransient = msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('429');
       if (isTransient && i < modelsToTry.length - 1) {
-        await new Promise((r) => setTimeout(r, 700));
+        await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
         continue;
       }
       if (msg.includes('503') || msg.includes('UNAVAILABLE')) {
@@ -246,7 +209,6 @@ Regras rigorosas de leitura:
   }
 
   const parsed = JSON.parse(rawText);
-  const validTypes = new Set(['diurno', 'noturno', '24h', 'sobreaviso', 'extra']);
 
   const normalizedShifts = Array.isArray(parsed.shifts)
     ? parsed.shifts.map((item: Record<string, unknown>) => {
@@ -254,29 +216,13 @@ Regras rigorosas de leitura:
         const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
           ? rawDate
           : `${currentYearMonth}-01`;
-        const safeStart = normalizeTime(item.startTime, '07:00');
-        const safeEnd = normalizeTime(item.endTime, '19:00');
-        const rawDur = Number(item.durationHours);
-        const safeDur = Number.isFinite(rawDur) && rawDur > 0 && rawDur <= 48 ? rawDur : 12;
-        const rawType = String(item.shiftType ?? 'diurno').toLowerCase();
-        const safeType = validTypes.has(rawType) ? rawType : 'diurno';
-        const rawVal = Number(item.value);
-        const safeVal = Number.isFinite(rawVal) && rawVal >= 0 ? rawVal : 0;
-
+        const safeStart = normalizeTime(item.startTime, '09:00');
+        const safeEnd = normalizeTime(item.endTime, '17:30');
         return {
           date: safeDate,
           startTime: safeStart,
           endTime: safeEnd,
-          durationHours: safeDur,
-          title: String(item.title ?? 'Plantão').slice(0, 120) || 'Plantão',
-          locationName:
-            String(
-              item.locationName ?? parsed.detectedLocation ?? defaultLocation ?? 'Escala Importada'
-            ).slice(0, 120) || 'Escala Importada',
-          shiftType: safeType,
-          value: safeVal,
-          professionalName: String(item.professionalName ?? '').slice(0, 100),
-          notes: String(item.notes ?? '').slice(0, 500),
+          notes: String(item.notes ?? '').slice(0, 300),
           confidence: ['alta', 'media', 'baixa'].includes(String(item.confidence))
             ? String(item.confidence)
             : 'media',

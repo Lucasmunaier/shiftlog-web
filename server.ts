@@ -20,27 +20,31 @@ async function createServer() {
     res.json({ ok: true, service: 'shiftlog-web' });
   });
 
-  app.post('/api/ocr/schedule', async (req, res) => {
+  const handleScanRoster = async (req: express.Request, res: express.Response) => {
     try {
       const result = await processScheduleOcr(req.body ?? {});
       return res.json(result);
     } catch (error) {
-      console.error('OCR schedule error:', error);
       if (error instanceof OcrValidationError) {
+        console.warn(`OCR roster handled (${error.statusCode}): ${error.message}`);
         return res.status(error.statusCode).json({ error: error.message });
       }
+      console.error('OCR roster error:', error);
       const message =
         error instanceof Error ? error.message : 'Erro inesperado ao processar OCR da escala.';
       return res.status(500).json({ error: message });
     }
-  });
+  };
+
+  app.post('/api/scan-roster', handleScanRoster);
+  app.post('/api/ocr/schedule', handleScanRoster);
 
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -58,7 +62,7 @@ async function createServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`ShiftLog Web server running at http://0.0.0.0:${PORT}`);
+    console.log(`ShiftLog server running at http://0.0.0.0:${PORT}`);
   });
 }
 

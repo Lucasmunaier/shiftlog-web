@@ -1,53 +1,63 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
-  Building2,
+  Briefcase,
   CalendarDays,
+  ChevronDown,
+  Clock,
   FileBarChart2,
   LogOut,
-  Menu,
-  Moon,
+  MoreVertical,
   Plus,
   ScanText,
-  Sun,
-  UserCog,
-  X,
+  Settings,
+  WifiOff,
 } from 'lucide-react';
 import { auth, googleProvider, testConnection } from './lib/firebase';
 import {
-  createLocation,
+  createJob,
   createShift,
   createShiftsBatch,
-  deleteLocation,
+  deleteJob,
   deleteShift,
   ensureUserProfile,
-  subscribeLocations,
+  subscribeJobs,
   subscribeShifts,
-  toggleShiftPayment,
-  updateLocation,
-  updateShiftDetails,
-  updateUserProfile,
+  subscribeUserProfile,
+  updateActiveClockState,
+  updateJob,
+  updateShift,
+  updateUserPreferences,
 } from './lib/shiftService';
-import { getTodayIso } from './lib/dateUtils';
+import { getFirstName, getTodayIso, MONTH_NAMES_LOWER_PT } from './lib/dateUtils';
+import { exportShiftsToPDF } from './lib/exportReports';
 import {
   AppTab,
-  Location,
-  LocationInput,
+  CurrencyCode,
+  Job,
+  JobInput,
   Shift,
   ShiftInput,
+  ThemeMode,
   UserProfile,
 } from './types/shiftlog';
+import { useOnlineStatus } from './hooks/usePWAInstall';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthScreen } from './components/AuthScreen';
-import { CalendarWorkspace } from './components/CalendarWorkspace';
-import { OcrScannerView } from './components/OcrScannerView';
-import { ReportsView } from './components/ReportsView';
-import { LocationsView } from './components/LocationsView';
+import { OnboardingScreen } from './components/OnboardingScreen';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { CalendarView } from './components/CalendarView';
+import { ClockView } from './components/ClockView';
+import { JobsView } from './components/JobsView';
+import { ReportView } from './components/ReportView';
+import { SettingsView } from './components/SettingsView';
 import { ShiftModal } from './components/ShiftModal';
-import { ProfileModal } from './components/ProfileModal';
+import { OcrScannerModal } from './components/OcrScannerModal';
 
 function ShiftLogApp() {
   const now = new Date();
+  const isOnline = useOnlineStatus();
+
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
@@ -55,25 +65,27 @@ function ShiftLogApp() {
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<AppTab>('calendar');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return localStorage.getItem('shiftlog_theme') === 'dark';
-  });
-
+  const [selectedJobFilter, setSelectedJobFilter] = useState<string>('all');
   const [currentYear, setCurrentYear] = useState(now.getFullYear());
   const [currentMonth, setCurrentMonth] = useState(now.getMonth());
 
+  const [jobs, setJobs] = useState<Job[]>([]);
   const [shifts, setShifts] = useState<Shift[]>([]);
-  const [locations, setLocations] = useState<Location[]>([]);
   const [isDataLoading, setIsDataLoading] = useState(true);
   const [runtimeError, setRuntimeError] = useState<Error | null>(null);
+
+  const [jobMenuOpen, setJobMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [openCreateJobSignal, setOpenCreateJobSignal] = useState(0);
 
   const [shiftModalOpen, setShiftModalOpen] = useState(false);
   const [shiftModalDate, setShiftModalDate] = useState<string>(getTodayIso());
   const [editingShift, setEditingShift] = useState<Shift | null>(null);
-  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [ocrModalOpen, setOcrModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const jobMenuRef = useRef<HTMLDivElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
   if (runtimeError) {
     throw runtimeError;
@@ -83,32 +95,42 @@ function ShiftLogApp() {
     testConnection();
   }, []);
 
+  // Close dropdown menus when clicking outside
   useEffect(() => {
-    const root = document.documentElement;
-    if (darkMode) {
-      root.classList.add('dark');
-      localStorage.setItem('shiftlog_theme', 'dark');
-    } else {
-      root.classList.remove('dark');
-      localStorage.setItem('shiftlog_theme', 'light');
-    }
-  }, [darkMode]);
+    const handleOutside = (e: MouseEvent) => {
+      if (jobMenuRef.current && !jobMenuRef.current.contains(e.target as Node)) {
+        setJobMenuOpen(false);
+      }
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
 
+  // Theme sync (default dark)
+  useEffect(() => {
+    const theme: ThemeMode = userProfile?.theme ?? 'dark';
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [userProfile?.theme]);
+
+  // Auth listener
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
       if (firebaseUser) {
         try {
-          const profile = await ensureUserProfile(firebaseUser);
-          setUserProfile(profile);
+          const ensured = await ensureUserProfile(firebaseUser);
+          setUserProfile(ensured);
         } catch (err) {
           setRuntimeError(err instanceof Error ? err : new Error(String(err)));
         }
       } else {
         setUserProfile(null);
+        setJobs([]);
         setShifts([]);
-        setLocations([]);
         setIsDataLoading(false);
       }
     });
@@ -117,13 +139,22 @@ function ShiftLogApp() {
 
   const uid = user?.uid ?? null;
 
+  // Firestore real-time subscriptions
   useEffect(() => {
     if (!authReady || !uid) return;
     setIsDataLoading(true);
 
-    const unsubLocs = subscribeLocations(
+    const unsubProfile = subscribeUserProfile(
       uid,
-      (list) => setLocations(list),
+      (profile) => {
+        if (profile) setUserProfile(profile);
+      },
+      (err) => setRuntimeError(err)
+    );
+
+    const unsubJobs = subscribeJobs(
+      uid,
+      (list) => setJobs(list),
       (err) => setRuntimeError(err)
     );
 
@@ -140,16 +171,24 @@ function ShiftLogApp() {
     );
 
     return () => {
-      unsubLocs();
+      unsubProfile();
+      unsubJobs();
       unsubShifts();
     };
   }, [authReady, uid]);
 
+  // Keep selectedJobFilter valid when jobs change
+  useEffect(() => {
+    if (selectedJobFilter !== 'all' && !jobs.some((j) => j.id === selectedJobFilter)) {
+      setSelectedJobFilter('all');
+    }
+  }, [jobs, selectedJobFilter]);
+
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => {
+    window.setTimeout(() => {
       setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 3500);
+    }, 3200);
   };
 
   const handleSignIn = async () => {
@@ -169,72 +208,114 @@ function ShiftLogApp() {
   };
 
   const handleSignOut = async () => {
+    setMoreMenuOpen(false);
     await signOut(auth);
   };
+
+  const handleCompleteOnboarding = async (data: {
+    workerName: string;
+    currency: CurrencyCode;
+    firstJob?: JobInput;
+  }) => {
+    if (!uid) return;
+    if (data.firstJob) {
+      const createdId = await createJob(uid, data.firstJob);
+      setSelectedJobFilter(createdId);
+    }
+    await updateUserPreferences(uid, {
+      workerName: data.workerName,
+      currency: data.currency,
+      onboardingCompleted: true,
+    });
+    showToast('Configuração concluída! Bem-vindo ao ShiftLog.');
+  };
+
+  const handlePrevMonth = () => {
+    if (currentMonth === 0) {
+      setCurrentYear((y) => y - 1);
+      setCurrentMonth(11);
+    } else {
+      setCurrentMonth((m) => m - 1);
+    }
+  };
+
+  const handleNextMonth = () => {
+    if (currentMonth === 11) {
+      setCurrentYear((y) => y + 1);
+      setCurrentMonth(0);
+    } else {
+      setCurrentMonth((m) => m + 1);
+    }
+  };
+
+  const filteredShifts = useMemo(() => {
+    if (selectedJobFilter === 'all') return shifts;
+    return shifts.filter((s) => s.jobId === selectedJobFilter);
+  }, [shifts, selectedJobFilter]);
+
+  const activeFilterJob = useMemo(
+    () => jobs.find((j) => j.id === selectedJobFilter) ?? null,
+    [jobs, selectedJobFilter]
+  );
 
   const handleSaveShift = async (input: ShiftInput, existingId?: string) => {
     if (!uid) return;
     if (existingId) {
-      await updateShiftDetails(existingId, input);
-      showToast('Plantão atualizado com sucesso.');
+      await updateShift(existingId, input);
+      showToast('Turno atualizado.');
     } else {
       await createShift(uid, input);
-      showToast('Plantão adicionado ao calendário.');
+      showToast('Turno adicionado.');
     }
   };
 
   const handleDeleteShift = async (id: string) => {
     await deleteShift(id);
-    showToast('Plantão excluído.');
-  };
-
-  const handleQuickTogglePayment = async (shift: Shift) => {
-    const nextStatus = shift.paymentStatus === 'pago' ? 'pendente' : 'pago';
-    const nextPaidAt = nextStatus === 'pago' ? getTodayIso() : '';
-    await toggleShiftPayment(shift.id, nextStatus, nextPaidAt);
-    showToast(
-      nextStatus === 'pago' ? 'Plantão marcado como pago.' : 'Status alterado para pendente.'
-    );
+    showToast('Turno excluído.');
   };
 
   const handleImportOcrShifts = async (inputs: ShiftInput[]): Promise<number> => {
     if (!uid) return 0;
     const count = await createShiftsBatch(uid, inputs);
-    showToast(`${count} plantões importados para o calendário.`);
+    if (inputs.length > 0) {
+      const firstDate = inputs[0].date;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(firstDate)) {
+        const [yStr, mStr] = firstDate.split('-');
+        const targetYear = Number(yStr);
+        const targetMonth = Number(mStr) - 1;
+        if (Number.isFinite(targetYear) && targetMonth >= 0 && targetMonth <= 11) {
+          setCurrentYear(targetYear);
+          setCurrentMonth(targetMonth);
+        }
+      }
+      const importedJobId = inputs[0].jobId;
+      if (selectedJobFilter !== 'all' && importedJobId !== selectedJobFilter) {
+        setSelectedJobFilter(importedJobId || 'all');
+      }
+    }
+    showToast(`${count} turno(s) importado(s) da escala.`);
+    setActiveTab('calendar');
     return count;
   };
 
-  const handleCreateLocation = async (input: LocationInput) => {
-    if (!uid) return;
-    await createLocation(uid, input);
-    showToast('Local cadastrado com sucesso.');
+  const handleQuickExportPdf = () => {
+    setMoreMenuOpen(false);
+    const monthKey = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
+    const monthShifts = filteredShifts.filter((s) => s.date.startsWith(monthKey));
+    const periodLabel = `${MONTH_NAMES_LOWER_PT[currentMonth]} de ${currentYear}`;
+    exportShiftsToPDF(monthShifts, {
+      workerName: userProfile?.workerName || user?.displayName || 'Trabalhador',
+      periodLabel,
+      currency: userProfile?.currency ?? 'EUR',
+      filename: `shiftlog-${monthKey}.pdf`,
+    });
+    showToast('PDF exportado.');
   };
 
-  const handleUpdateLocation = async (id: string, input: LocationInput) => {
-    await updateLocation(id, input);
-    showToast('Local atualizado.');
-  };
-
-  const handleDeleteLocation = async (id: string) => {
-    await deleteLocation(id);
-    showToast('Local removido.');
-  };
-
-  const handleSaveProfile = async (
-    updates: Pick<UserProfile, 'displayName' | 'specialty' | 'registryCode' | 'photoURL'>
-  ) => {
-    if (!uid) return;
-    await updateUserProfile(uid, updates);
-    setUserProfile((prev) => (prev ? { ...prev, ...updates } : prev));
-    showToast('Perfil profissional atualizado.');
-  };
-
-  if (!authReady) {
+  if (!authReady || (user && !userProfile)) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center">
-        <div className="text-sm font-medium text-slate-500 dark:text-slate-400">
-          Carregando ShiftLog Web...
-        </div>
+      <div className="min-h-screen bg-[#0B0E13] text-[#F3F4F6] flex items-center justify-center">
+        <div className="text-sm font-medium text-[#9CA3AF]">Carregando ShiftLog...</div>
       </div>
     );
   }
@@ -249,228 +330,387 @@ function ShiftLogApp() {
     );
   }
 
-  const navItems: Array<{ key: AppTab; label: string; icon: typeof CalendarDays }> = [
-    { key: 'calendar', label: 'Calendário', icon: CalendarDays },
-    { key: 'ocr', label: 'OCR de Escala', icon: ScanText },
-    { key: 'reports', label: 'Relatórios PDF/CSV', icon: FileBarChart2 },
-    { key: 'locations', label: 'Locais e Valores', icon: Building2 },
+  if (userProfile && !userProfile.onboardingCompleted) {
+    return (
+      <OnboardingScreen
+        defaultName={
+          userProfile.workerName ||
+          getFirstName(userProfile.displayName || user.displayName || '')
+        }
+        onComplete={handleCompleteOnboarding}
+      />
+    );
+  }
+
+  const profile = userProfile!;
+  const currency = profile.currency || 'EUR';
+  const monthKey = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
+
+  const navItems: Array<{ key: AppTab; label: string; icon: typeof Clock }> = [
+    { key: 'clock', label: 'Clock', icon: Clock },
+    { key: 'jobs', label: 'Jobs', icon: Briefcase },
+    { key: 'calendar', label: 'Calendar', icon: CalendarDays },
+    { key: 'report', label: 'Report', icon: FileBarChart2 },
+    { key: 'settings', label: 'Settings', icon: Settings },
   ];
 
-  const activeTabLabel = navItems.find((i) => i.key === activeTab)?.label ?? 'ShiftLog Web';
-  const defaultMonthStr = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
+  const badgeInitials = activeFilterJob?.initials ?? 'TD';
+  const badgeColor = activeFilterJob?.color ?? '#2979FF';
+  const badgeTitle = activeFilterJob?.name ?? 'Todos os locais';
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex">
-      {/* Mobile Sidebar Backdrop */}
-      {mobileMenuOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-slate-950/50 lg:hidden"
-          onClick={() => setMobileMenuOpen(false)}
-        />
-      )}
-
-      {/* Sidebar Navigation */}
-      <aside
-        className={`fixed lg:sticky top-0 left-0 z-40 h-screen w-[260px] shrink-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col justify-between transition-transform duration-150 ${
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
-        }`}
-      >
-        <div>
-          <div className="h-16 px-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-              ShiftLog Web
+    <div className="min-h-screen bg-slate-50 dark:bg-[#0B0E13] text-slate-900 dark:text-[#F3F4F6] flex">
+      {/* Desktop Navigation Rail (>= 640px) */}
+      <aside className="hidden sm:flex sticky top-0 h-screen w-20 lg:w-56 shrink-0 flex-col justify-between bg-white dark:bg-[#141922] border-r border-slate-200 dark:border-[#1F2733] p-3">
+        <div className="space-y-6">
+          <div className="flex items-center justify-center lg:justify-start gap-2.5 px-2 pt-2">
+            <div className="w-9 h-9 rounded-xl bg-[#132D5E] border border-[#2979FF]/40 flex items-center justify-center shrink-0">
+              <img src="/icon.svg" alt="ShiftLog" className="w-6 h-6" />
+            </div>
+            <span className="hidden lg:inline text-base font-bold tracking-tight text-slate-900 dark:text-[#F3F4F6]">
+              ShiftLog
             </span>
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(false)}
-              className="lg:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              aria-label="Fechar menu"
-            >
-              <X className="w-4 h-4" />
-            </button>
           </div>
 
-          <nav className="p-4 space-y-1" aria-label="Navegação principal">
+          <nav className="space-y-1.5" aria-label="Navegação principal">
             {navItems.map((item) => {
               const Icon = item.icon;
-              const isActive = activeTab === item.key;
+              const active = activeTab === item.key;
               return (
                 <button
                   key={item.key}
                   type="button"
-                  onClick={() => {
-                    setActiveTab(item.key);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                    isActive
-                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
+                  onClick={() => setActiveTab(item.key)}
+                  className={`w-full min-h-[44px] flex items-center justify-center lg:justify-start gap-3 px-3 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#132D5E] text-[#60A5FA]'
+                      : 'text-slate-500 dark:text-[#9CA3AF] hover:bg-slate-100 dark:hover:bg-[#1C222D] hover:text-slate-900 dark:hover:text-[#F3F4F6]'
                   }`}
                 >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span>{item.label}</span>
+                  <Icon className="w-5 h-5 shrink-0" />
+                  <span className="hidden lg:inline">{item.label}</span>
                 </button>
               );
             })}
           </nav>
         </div>
 
-        {/* User Footer */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
-          <button
-            type="button"
-            onClick={() => setProfileModalOpen(true)}
-            className="w-full flex items-center gap-3 p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-left cursor-pointer"
-          >
-            {user.photoURL ? (
-              <img
-                src={user.photoURL}
-                alt={userProfile?.displayName || user.displayName || 'Usuário'}
-                referrerPolicy="no-referrer"
-                className="w-9 h-9 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-700"
-              />
-            ) : (
-              <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
-                {(userProfile?.displayName || user.displayName || 'U').slice(0, 2).toUpperCase()}
-              </div>
-            )}
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                {userProfile?.displayName || user.displayName || 'Profissional'}
-              </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {userProfile?.registryCode || user.email}
-              </p>
-            </div>
-            <UserCog className="w-4 h-4 text-slate-400 shrink-0" />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Sair da conta
-          </button>
+        <div className="hidden lg:block px-2 pb-2">
+          <PWAInstallButton compact />
         </div>
       </aside>
 
-      {/* Main Content Area */}
+      {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Header */}
-        <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* TopBar (HoursLog Style) */}
+        <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-[#0B0E13]/95 backdrop-blur-xs border-b border-slate-200 dark:border-[#1F2733] px-4 sm:px-6 flex items-center justify-between gap-3">
+          {/* Left: Job Badge + Dropdown */}
+          <div className="relative" ref={jobMenuRef}>
             <button
               type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              aria-label="Abrir menu"
+              onClick={() => setJobMenuOpen((o) => !o)}
+              className="flex items-center gap-2.5 min-h-[42px] px-2.5 py-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-[#141922] transition-colors cursor-pointer"
             >
-              <Menu className="w-5 h-5" />
+              <span
+                className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0"
+                style={{ backgroundColor: badgeColor }}
+              >
+                {badgeInitials}
+              </span>
+              <span className="text-sm font-bold text-slate-900 dark:text-[#F3F4F6] truncate max-w-[140px] sm:max-w-[220px]">
+                {badgeTitle}
+              </span>
+              <ChevronDown className="w-4 h-4 text-slate-500 dark:text-[#9CA3AF] shrink-0" />
             </button>
-            <h1 className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate">
-              {activeTabLabel}
-            </h1>
+
+            {jobMenuOpen && (
+              <div className="absolute left-0 mt-1.5 w-64 rounded-2xl bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] shadow-2xl p-1.5 z-50 space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedJobFilter('all');
+                    setJobMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                    selectedJobFilter === 'all'
+                      ? 'bg-[#132D5E] text-[#60A5FA]'
+                      : 'text-slate-700 dark:text-[#F3F4F6] hover:bg-slate-100 dark:hover:bg-[#1C222D]'
+                  }`}
+                >
+                  <span className="w-6 h-6 rounded-full bg-[#2979FF] text-white text-[10px] font-bold flex items-center justify-center">
+                    TD
+                  </span>
+                  <span>Todos os locais</span>
+                </button>
+
+                {jobs.map((j) => (
+                  <button
+                    key={j.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedJobFilter(j.id);
+                      setJobMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                      selectedJobFilter === j.id
+                        ? 'bg-[#132D5E] text-[#60A5FA]'
+                        : 'text-slate-700 dark:text-[#F3F4F6] hover:bg-slate-100 dark:hover:bg-[#1C222D]'
+                    }`}
+                  >
+                    <span
+                      className="w-6 h-6 rounded-full text-white text-[10px] font-bold flex items-center justify-center shrink-0"
+                      style={{ backgroundColor: j.color }}
+                    >
+                      {j.initials}
+                    </span>
+                    <span className="truncate">{j.name}</span>
+                  </button>
+                ))}
+
+                <div className="pt-1 border-t border-slate-100 dark:border-[#1F2733]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setJobMenuOpen(false);
+                      setActiveTab('jobs');
+                      setOpenCreateJobSignal((n) => n + 1);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold text-[#60A5FA] hover:bg-[#132D5E]/40 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Adicionar novo local
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setDarkMode((prev) => !prev)}
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-              aria-label={darkMode ? 'Ativar modo claro' : 'Ativar modo escuro'}
-            >
-              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
+          {/* Right: OCR Scanner Icon + PWA Install + ⋮ Menu */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="sm:hidden">
+              <PWAInstallButton compact />
+            </div>
 
             <button
               type="button"
-              onClick={() => {
-                setEditingShift(null);
-                setShiftModalDate(getTodayIso());
-                setShiftModalOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => setOcrModalOpen(true)}
+              title="Ler Escala (OCR)"
+              aria-label="Ler Escala (OCR)"
+              className="min-h-[40px] px-3 rounded-xl bg-[#132D5E] border border-[#2979FF]/40 text-[#60A5FA] hover:bg-[#2979FF] hover:text-white inline-flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
-              Novo Plantão
+              <ScanText className="w-4 h-4" />
+              <span className="hidden xs:inline">OCR</span>
             </button>
+
+            <div className="relative" ref={moreMenuRef}>
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen((o) => !o)}
+                aria-label="Mais opções"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-[#9CA3AF] hover:bg-slate-100 dark:hover:bg-[#141922] cursor-pointer"
+              >
+                <MoreVertical className="w-5 h-5" />
+              </button>
+
+              {moreMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-60 rounded-2xl bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] shadow-2xl p-2 z-50 space-y-1">
+                  <div className="px-3 py-2 border-b border-slate-100 dark:border-[#1F2733]">
+                    <p className="text-[10px] uppercase tracking-wider text-slate-400 dark:text-[#9CA3AF]">
+                      Nome na escala (OCR)
+                    </p>
+                    <p className="text-xs font-bold text-[#60A5FA] truncate mt-0.5">
+                      {profile.workerName || 'Não configurado'}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleQuickExportPdf}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-[#F3F4F6] hover:bg-slate-100 dark:hover:bg-[#1C222D] cursor-pointer"
+                  >
+                    <FileBarChart2 className="w-4 h-4 text-[#34D399]" />
+                    Exportar PDF do Mês
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setActiveTab('settings');
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-[#F3F4F6] hover:bg-slate-100 dark:hover:bg-[#1C222D] cursor-pointer"
+                  >
+                    <Settings className="w-4 h-4 text-[#9CA3AF]" />
+                    Configurações
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-[#F87171] hover:bg-[#3B181C] cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    Sair
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
-        {/* Workspace Viewport */}
-        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
+        {/* Main Content */}
+        <main className="flex-1 w-full max-w-4xl mx-auto p-4 sm:p-6">
+          {!isOnline && (
+            <div className="mb-4 px-4 py-2.5 rounded-xl bg-[#3B2A0C] border border-[#FBBF24]/40 text-xs text-[#FBBF24] flex items-center gap-2">
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span>Modo offline — turnos salvos localmente serão sincronizados ao reconectar.</span>
+            </div>
+          )}
+
           {toastMessage && (
             <div
               role="status"
-              className="mb-4 px-4 py-2.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/50 text-xs font-medium text-emerald-800 dark:text-emerald-300"
+              className="mb-4 px-4 py-2.5 rounded-xl bg-[#0F3529] border border-[#34D399]/40 text-xs font-semibold text-[#34D399]"
             >
               {toastMessage}
             </div>
           )}
 
-          {activeTab === 'calendar' && (
-            <CalendarWorkspace
-              shifts={shifts}
-              locations={locations}
-              isLoading={isDataLoading}
-              currentYear={currentYear}
-              currentMonth={currentMonth}
-              onChangeMonth={(y, m) => {
-                setCurrentYear(y);
-                setCurrentMonth(m);
-              }}
-              onAddShiftForDate={(isoDate) => {
-                setEditingShift(null);
-                setShiftModalDate(isoDate);
-                setShiftModalOpen(true);
-              }}
-              onEditShift={(shift) => {
-                setEditingShift(shift);
-                setShiftModalDate(shift.date);
-                setShiftModalOpen(true);
-              }}
-              onQuickTogglePayment={handleQuickTogglePayment}
-              onNavigateToOcr={() => setActiveTab('ocr')}
-            />
-          )}
+          {isDataLoading && shifts.length === 0 ? (
+            <div className="py-12 text-center text-xs text-slate-500 dark:text-[#9CA3AF]">
+              Sincronizando turnos...
+            </div>
+          ) : (
+            <>
+              {activeTab === 'calendar' && (
+                <CalendarView
+                  year={currentYear}
+                  monthIndex={currentMonth}
+                  shifts={filteredShifts}
+                  currency={currency}
+                  onPrevMonth={handlePrevMonth}
+                  onNextMonth={handleNextMonth}
+                  onAddShiftForDate={(isoDate) => {
+                    setEditingShift(null);
+                    setShiftModalDate(isoDate);
+                    setShiftModalOpen(true);
+                  }}
+                  onEditShift={(shift) => {
+                    setEditingShift(shift);
+                    setShiftModalDate(shift.date);
+                    setShiftModalOpen(true);
+                  }}
+                />
+              )}
 
-          {activeTab === 'ocr' && (
-            <OcrScannerView
-              locations={locations}
-              defaultMonth={defaultMonthStr}
-              onImportShifts={handleImportOcrShifts}
-              onNavigateToCalendar={() => setActiveTab('calendar')}
-            />
-          )}
+              {activeTab === 'clock' && (
+                <ClockView
+                  profile={profile}
+                  jobs={jobs}
+                  shifts={filteredShifts}
+                  currency={currency}
+                  onUpdateClockState={async (state) => {
+                    await updateActiveClockState(uid!, state);
+                  }}
+                  onSaveShift={async (input) => {
+                    await createShift(uid!, input);
+                    showToast('Turno do ponto salvo com sucesso.');
+                  }}
+                  onDeleteShift={handleDeleteShift}
+                  onOpenOcr={() => setOcrModalOpen(true)}
+                  onEditShift={(shift) => {
+                    setEditingShift(shift);
+                    setShiftModalDate(shift.date);
+                    setShiftModalOpen(true);
+                  }}
+                />
+              )}
 
-          {activeTab === 'reports' && (
-            <ReportsView
-              shifts={shifts}
-              locations={locations}
-              userProfile={userProfile}
-            />
-          )}
+              {activeTab === 'jobs' && (
+                <JobsView
+                  jobs={jobs}
+                  shifts={shifts}
+                  currency={currency}
+                  openCreateSignal={openCreateJobSignal}
+                  onCreateJob={async (input) => {
+                    const id = await createJob(uid!, input);
+                    showToast('Local cadastrado.');
+                    return id;
+                  }}
+                  onUpdateJob={async (id, input) => {
+                    await updateJob(id, input);
+                    showToast('Local atualizado.');
+                  }}
+                  onDeleteJob={async (id) => {
+                    await deleteJob(id);
+                    showToast('Local removido.');
+                  }}
+                />
+              )}
 
-          {activeTab === 'locations' && (
-            <LocationsView
-              locations={locations}
-              onCreateLocation={handleCreateLocation}
-              onUpdateLocation={handleUpdateLocation}
-              onDeleteLocation={handleDeleteLocation}
-            />
+              {activeTab === 'report' && (
+                <ReportView
+                  year={currentYear}
+                  monthIndex={currentMonth}
+                  shifts={filteredShifts}
+                  workerName={profile.workerName || profile.displayName}
+                  currency={currency}
+                  onPrevMonth={handlePrevMonth}
+                  onNextMonth={handleNextMonth}
+                />
+              )}
+
+              {activeTab === 'settings' && (
+                <SettingsView
+                  profile={profile}
+                  onUpdatePreferences={async (updates) => {
+                    await updateUserPreferences(uid!, updates);
+                    showToast('Preferências atualizadas.');
+                  }}
+                  onSignOut={handleSignOut}
+                />
+              )}
+            </>
           )}
         </main>
       </div>
+
+      {/* Mobile Bottom 5-Tab Navigation (< 640px) */}
+      <nav
+        aria-label="Navegação inferior"
+        className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#141922]/95 backdrop-blur-md border-t border-slate-200 dark:border-[#1F2733] pb-safe"
+      >
+        <div className="grid grid-cols-5 h-16">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setActiveTab(item.key)}
+                className={`flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? 'text-[#2979FF]'
+                    : 'text-slate-500 dark:text-[#9CA3AF]'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       {/* Modals */}
       <ShiftModal
         isOpen={shiftModalOpen}
         initialDate={shiftModalDate}
+        defaultJobId={selectedJobFilter !== 'all' ? selectedJobFilter : undefined}
         editingShift={editingShift}
-        locations={locations}
+        jobs={jobs}
+        currency={currency}
         onClose={() => {
           setShiftModalOpen(false);
           setEditingShift(null);
@@ -479,11 +719,16 @@ function ShiftLogApp() {
         onDelete={handleDeleteShift}
       />
 
-      <ProfileModal
-        isOpen={profileModalOpen}
-        profile={userProfile}
-        onClose={() => setProfileModalOpen(false)}
-        onSave={handleSaveProfile}
+      <OcrScannerModal
+        isOpen={ocrModalOpen}
+        workerName={profile.workerName}
+        jobs={jobs}
+        existingShifts={shifts}
+        defaultJobId={selectedJobFilter !== 'all' ? selectedJobFilter : jobs[0]?.id}
+        referenceMonth={monthKey}
+        currency={currency}
+        onClose={() => setOcrModalOpen(false)}
+        onImportShifts={handleImportOcrShifts}
       />
     </div>
   );

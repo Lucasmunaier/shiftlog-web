@@ -2,12 +2,12 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated user profile and professional metadata for ShiftLog Web.",
+      "description": "User preferences, roster worker name for OCR, currency, theme, and persisted live clock state.",
       "type": "object",
       "properties": {
         "uid": {
           "type": "string",
-          "description": "Firebase Auth UID of the user.",
+          "description": "Firebase Auth UID.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
@@ -15,85 +15,55 @@
         "email": {
           "type": "string",
           "format": "email",
-          "description": "Verified email address of the user.",
+          "description": "Verified email address.",
           "maxLength": 254
         },
         "displayName": {
           "type": "string",
-          "description": "Full display name of the user.",
+          "description": "Google account display name.",
           "minLength": 1,
           "maxLength": 120
         },
         "photoURL": {
           "type": "string",
-          "description": "Profile avatar URL.",
+          "description": "Google avatar URL.",
           "maxLength": 1000
         },
-        "specialty": {
+        "workerName": {
           "type": "string",
-          "description": "Medical or operational specialty.",
-          "maxLength": 100
-        },
-        "registryCode": {
-          "type": "string",
-          "description": "Professional registration code such as CRM or COREN.",
-          "maxLength": 40
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of profile creation."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of last profile update."
-        }
-      },
-      "required": ["uid", "email", "displayName", "photoURL", "specialty", "registryCode", "createdAt", "updatedAt"]
-    },
-    "Location": {
-      "title": "Location",
-      "description": "Hospital, clinic, or workplace with default shift rates and visual tag color.",
-      "type": "object",
-      "properties": {
-        "ownerId": {
-          "type": "string",
-          "description": "UID of the user who owns this location.",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "name": {
-          "type": "string",
-          "description": "Name of the hospital, clinic, or facility.",
-          "minLength": 1,
+          "description": "Worker full name as written on the workplace roster for OCR filtering.",
           "maxLength": 120
         },
-        "city": {
+        "currency": {
           "type": "string",
-          "description": "City or unit address.",
-          "maxLength": 80
+          "description": "Selected display currency.",
+          "enum": ["EUR", "GBP", "USD", "BRL", "AUD", "CAD"]
         },
-        "default12hRate": {
+        "onboardingCompleted": {
+          "type": "boolean",
+          "description": "Whether initial onboarding configuration is completed."
+        },
+        "theme": {
+          "type": "string",
+          "description": "Preferred UI theme.",
+          "enum": ["dark", "light"]
+        },
+        "activeClockJobId": {
+          "type": "string",
+          "description": "Active Job document ID during live Clock In, or empty string.",
+          "maxLength": 128
+        },
+        "activeClockStartMillis": {
           "type": "number",
-          "description": "Default compensation in BRL for a 12-hour shift."
+          "description": "Epoch milliseconds when live shift started, or 0."
         },
-        "default24hRate": {
+        "activeClockBreakMinutes": {
           "type": "number",
-          "description": "Default compensation in BRL for a 24-hour shift."
+          "description": "Accumulated break minutes during active shift."
         },
-        "color": {
-          "type": "string",
-          "description": "Hex color code for calendar display.",
-          "minLength": 7,
-          "maxLength": 7,
-          "pattern": "^#[0-9a-fA-F]{6}$"
-        },
-        "notes": {
-          "type": "string",
-          "description": "Additional workplace notes.",
-          "maxLength": 500
+        "activeBreakStartMillis": {
+          "type": "number",
+          "description": "Epoch milliseconds when current lunch break started, or 0."
         },
         "createdAt": {
           "type": "string",
@@ -106,90 +76,65 @@
           "description": "Server timestamp of last update."
         }
       },
-      "required": ["ownerId", "name", "city", "default12hRate", "default24hRate", "color", "notes", "createdAt", "updatedAt"]
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "photoURL",
+        "workerName",
+        "currency",
+        "onboardingCompleted",
+        "theme",
+        "activeClockJobId",
+        "activeClockStartMillis",
+        "activeClockBreakMinutes",
+        "activeBreakStartMillis",
+        "createdAt",
+        "updatedAt"
+      ]
     },
-    "Shift": {
-      "title": "Shift",
-      "description": "A logged or scheduled work shift with duration, payment status, and source tracking.",
+    "Job": {
+      "title": "Job",
+      "description": "Workplace/restaurant profile with initials badge, hourly rate, break settings, and color.",
       "type": "object",
       "properties": {
         "ownerId": {
           "type": "string",
-          "description": "UID of the user who owns this shift.",
+          "description": "UID of owner.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "title": {
+        "name": {
           "type": "string",
-          "description": "Shift title or department/sector (e.g., Pronto-Socorro, UTI Adulto).",
+          "description": "Workplace name (e.g., Coqbull).",
           "minLength": 1,
           "maxLength": 120
         },
-        "locationId": {
+        "initials": {
           "type": "string",
-          "description": "Optional reference ID to a document in /locations, or empty string.",
-          "maxLength": 128
-        },
-        "locationName": {
-          "type": "string",
-          "description": "Display name of the hospital or workplace.",
+          "description": "2-letter badge initials.",
           "minLength": 1,
-          "maxLength": 120
+          "maxLength": 3
         },
-        "date": {
-          "type": "string",
-          "description": "Shift start date in YYYY-MM-DD format.",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
-        },
-        "startTime": {
-          "type": "string",
-          "description": "Start time in HH:MM 24h format.",
-          "minLength": 5,
-          "maxLength": 5,
-          "pattern": "^\\d{2}:\\d{2}$"
-        },
-        "endTime": {
-          "type": "string",
-          "description": "End time in HH:MM 24h format.",
-          "minLength": 5,
-          "maxLength": 5,
-          "pattern": "^\\d{2}:\\d{2}$"
-        },
-        "durationHours": {
+        "hourlyRate": {
           "type": "number",
-          "description": "Total duration of the shift in hours."
+          "description": "Hourly pay rate."
         },
-        "shiftType": {
-          "type": "string",
-          "description": "Category of shift.",
-          "enum": ["diurno", "noturno", "24h", "sobreaviso", "extra"]
-        },
-        "value": {
+        "defaultBreakMinutes": {
           "type": "number",
-          "description": "Monetary compensation in BRL."
+          "description": "Default break duration in minutes."
         },
-        "paymentStatus": {
-          "type": "string",
-          "description": "Current payment status of the shift.",
-          "enum": ["pendente", "pago", "cancelado"]
+        "unpaidBreak": {
+          "type": "boolean",
+          "description": "Whether break minutes are deducted from paid total."
         },
-        "paidAt": {
+        "color": {
           "type": "string",
-          "description": "Date payment was received (YYYY-MM-DD) or empty string.",
-          "maxLength": 10
-        },
-        "notes": {
-          "type": "string",
-          "description": "Optional notes or observations.",
-          "maxLength": 1000
-        },
-        "source": {
-          "type": "string",
-          "description": "How the shift was created.",
-          "enum": ["manual", "ocr"]
+          "description": "Badge hex color.",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "createdAt": {
           "type": "string",
@@ -204,17 +149,153 @@
       },
       "required": [
         "ownerId",
-        "title",
-        "locationId",
-        "locationName",
+        "name",
+        "initials",
+        "hourlyRate",
+        "defaultBreakMinutes",
+        "unpaidBreak",
+        "color",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Shift": {
+      "title": "Shift",
+      "description": "Logged work shift with exact minute calculations, break deduction, hourly rate, and tips.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID of owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "jobId": {
+          "type": "string",
+          "description": "Optional reference ID to /jobs/{jobId} or empty string.",
+          "maxLength": 128
+        },
+        "jobName": {
+          "type": "string",
+          "description": "Workplace display name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "jobInitials": {
+          "type": "string",
+          "description": "Badge initials.",
+          "minLength": 1,
+          "maxLength": 3
+        },
+        "jobColor": {
+          "type": "string",
+          "description": "Hex color of badge.",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "date": {
+          "type": "string",
+          "description": "Shift start date in YYYY-MM-DD.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "startTime": {
+          "type": "string",
+          "description": "24h start time HH:mm.",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^\\d{2}:\\d{2}$"
+        },
+        "endTime": {
+          "type": "string",
+          "description": "24h end time HH:mm.",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^\\d{2}:\\d{2}$"
+        },
+        "startMillis": {
+          "type": "number",
+          "description": "Shift start epoch milliseconds."
+        },
+        "endMillis": {
+          "type": "number",
+          "description": "Shift end epoch milliseconds (adds 1 day if overnight)."
+        },
+        "breakMinutes": {
+          "type": "number",
+          "description": "Break duration in minutes."
+        },
+        "unpaidBreak": {
+          "type": "boolean",
+          "description": "Whether break minutes are deducted from paidMinutes."
+        },
+        "hourlyRate": {
+          "type": "number",
+          "description": "Hourly rate applied to this shift."
+        },
+        "tips": {
+          "type": "number",
+          "description": "Tips earned during this shift."
+        },
+        "rawMinutes": {
+          "type": "number",
+          "description": "Total elapsed minutes between startMillis and endMillis."
+        },
+        "paidMinutes": {
+          "type": "number",
+          "description": "Minutes eligible for pay after unpaid break deduction."
+        },
+        "basePay": {
+          "type": "number",
+          "description": "Base earnings (paidMinutes / 60 * hourlyRate)."
+        },
+        "totalPay": {
+          "type": "number",
+          "description": "Total earnings (basePay + tips)."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional notes.",
+          "maxLength": 1000
+        },
+        "source": {
+          "type": "string",
+          "description": "How the shift was created.",
+          "enum": ["manual", "clock", "ocr"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "jobId",
+        "jobName",
+        "jobInitials",
+        "jobColor",
         "date",
         "startTime",
         "endTime",
-        "durationHours",
-        "shiftType",
-        "value",
-        "paymentStatus",
-        "paidAt",
+        "startMillis",
+        "endMillis",
+        "breakMinutes",
+        "unpaidBreak",
+        "hourlyRate",
+        "tips",
+        "rawMinutes",
+        "paidMinutes",
+        "basePay",
+        "totalPay",
         "notes",
         "source",
         "createdAt",
@@ -225,15 +306,15 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private user profile documents keyed by Firebase Auth UID."
+      "description": "Authenticated user profile, settings, and persisted live clock state."
     },
-    "/locations/{locationId}": {
-      "schema": { "$ref": "#/entities/Location" },
-      "description": "Saved hospitals, clinics, and workplaces per user."
+    "/jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/Job" },
+      "description": "User workplaces with hourly rate, break rules, initials, and color."
     },
     "/shifts/{shiftId}": {
       "schema": { "$ref": "#/entities/Shift" },
-      "description": "User shift logs, schedules, and payment records."
+      "description": "Logged work shifts with exact minute math, tips, and source metadata."
     }
   }
 }

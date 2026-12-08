@@ -15,15 +15,95 @@ import {
   Unsubscribe,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { computeShiftMetrics, getFirstName, getJobInitials } from './dateUtils';
 import {
-  Location,
-  LocationInput,
-  PaymentStatus,
+  CURRENCY_MAP,
+  CurrencyCode,
+  Job,
+  JobInput,
   SCHEMA_LIMITS,
   Shift,
   ShiftInput,
+  ThemeMode,
   UserProfile,
 } from '../types/shiftlog';
+
+const USER_PROFILE_KEYS = [
+  'uid',
+  'email',
+  'displayName',
+  'photoURL',
+  'workerName',
+  'currency',
+  'onboardingCompleted',
+  'theme',
+  'activeClockJobId',
+  'activeClockStartMillis',
+  'activeClockBreakMinutes',
+  'activeBreakStartMillis',
+  'createdAt',
+  'updatedAt',
+] as const;
+
+const SHIFT_KEYS = [
+  'ownerId',
+  'jobId',
+  'jobName',
+  'jobInitials',
+  'jobColor',
+  'date',
+  'startTime',
+  'endTime',
+  'startMillis',
+  'endMillis',
+  'breakMinutes',
+  'unpaidBreak',
+  'hourlyRate',
+  'tips',
+  'rawMinutes',
+  'paidMinutes',
+  'basePay',
+  'totalPay',
+  'notes',
+  'source',
+  'createdAt',
+  'updatedAt',
+] as const;
+
+function normalizeUserProfile(uid: string, raw: Record<string, unknown>, fallbackUser?: User): UserProfile {
+  const rawCurrency = String(raw.currency ?? 'EUR') as CurrencyCode;
+  const currency: CurrencyCode = rawCurrency in CURRENCY_MAP ? rawCurrency : 'EUR';
+  const theme: ThemeMode = raw.theme === 'light' ? 'light' : 'dark';
+  const activeClockJobId =
+    typeof raw.activeClockJobId === 'string' && SCHEMA_LIMITS.ID_PATTERN.test(raw.activeClockJobId)
+      ? raw.activeClockJobId.slice(0, 128)
+      : '';
+
+  const googleFirstName = fallbackUser?.displayName
+    ? getFirstName(fallbackUser.displayName)
+    : '';
+  return {
+    uid,
+    email: clampString(raw.email ?? fallbackUser?.email, 254, ''),
+    displayName:
+      clampString(raw.displayName ?? googleFirstName, SCHEMA_LIMITS.NAME_MAX, 'Trabalhador') ||
+      'Trabalhador',
+    photoURL: clampString(raw.photoURL ?? fallbackUser?.photoURL, 1000, ''),
+    workerName: clampString(raw.workerName, SCHEMA_LIMITS.NAME_MAX, ''),
+    currency,
+    onboardingCompleted: Boolean(raw.onboardingCompleted),
+    theme,
+    activeClockJobId,
+    activeClockStartMillis: Math.max(0, Math.round(Number(raw.activeClockStartMillis) || 0)),
+    activeClockBreakMinutes: Math.max(
+      0,
+      Math.min(1440, Math.round(Number(raw.activeClockBreakMinutes) || 0))
+    ),
+    activeBreakStartMillis: Math.max(0, Math.round(Number(raw.activeBreakStartMillis) || 0)),
+    createdAt: raw.createdAt,
+    updatedAt: raw.updatedAt,
+  };
+}
 
 function clampString(value: unknown, maxLen: number, fallback = ''): string {
   const str = typeof value === 'string' ? value.trim() : fallback;
@@ -36,51 +116,68 @@ function clampNumber(value: unknown, min: number, max: number, fallback = 0): nu
   return Math.min(max, Math.max(min, Math.round(num * 100) / 100));
 }
 
+function sanitizeJobInput(input: JobInput): JobInput {
+  const safeName = clampString(input.name, SCHEMA_LIMITS.NAME_MAX, 'Trabalho') || 'Trabalho';
+  const safeInitials =
+    clampString(input.initials, 3, '').toUpperCase() || getJobInitials(safeName);
+  const safeColor = SCHEMA_LIMITS.HEX_COLOR_PATTERN.test(input.color) ? input.color : '#2979FF';
+
+  return {
+    name: safeName,
+    initials: safeInitials.slice(0, 3),
+    hourlyRate: clampNumber(input.hourlyRate, 0, SCHEMA_LIMITS.MAX_HOURLY_RATE, 0),
+    defaultBreakMinutes: Math.round(
+      clampNumber(input.defaultBreakMinutes, 0, SCHEMA_LIMITS.MAX_BREAK_MINUTES, 30)
+    ),
+    unpaidBreak: Boolean(input.unpaidBreak),
+    color: safeColor,
+  };
+}
+
 function sanitizeShiftInput(input: ShiftInput): ShiftInput {
   const safeDate = SCHEMA_LIMITS.DATE_PATTERN.test(input.date)
     ? input.date
     : new Date().toISOString().slice(0, 10);
-  const safeStart = SCHEMA_LIMITS.TIME_PATTERN.test(input.startTime) ? input.startTime : '07:00';
-  const safeEnd = SCHEMA_LIMITS.TIME_PATTERN.test(input.endTime) ? input.endTime : '19:00';
-  const safePaidAt =
-    input.paymentStatus === 'pago'
-      ? SCHEMA_LIMITS.DATE_PATTERN.test(input.paidAt)
-        ? input.paidAt
-        : safeDate
-      : '';
+  const safeStart = SCHEMA_LIMITS.TIME_PATTERN.test(input.startTime) ? input.startTime : '09:00';
+  const safeEnd = SCHEMA_LIMITS.TIME_PATTERN.test(input.endTime) ? input.endTime : '17:30';
+  const safeJobId =
+    input.jobId && SCHEMA_LIMITS.ID_PATTERN.test(input.jobId) ? input.jobId.slice(0, 128) : '';
+  const safeJobName = clampString(input.jobName, SCHEMA_LIMITS.NAME_MAX, 'Trabalho') || 'Trabalho';
+  const safeInitials =
+    clampString(input.jobInitials, 3, '').toUpperCase() || getJobInitials(safeJobName);
+  const safeColor = SCHEMA_LIMITS.HEX_COLOR_PATTERN.test(input.jobColor)
+    ? input.jobColor
+    : '#2979FF';
 
-  const safeLocationId =
-    input.locationId && SCHEMA_LIMITS.ID_PATTERN.test(input.locationId)
-      ? input.locationId.slice(0, 128)
-      : '';
+  const startMs = Math.max(1, Math.round(Number(input.startMillis) || Date.now()));
+  const endMs = Math.max(startMs, Math.round(Number(input.endMillis) || startMs));
+  const rawMin = Math.round(
+    clampNumber(input.rawMinutes, 0, SCHEMA_LIMITS.MAX_RAW_MINUTES, 0)
+  );
+  const paidMin = Math.round(clampNumber(input.paidMinutes, 0, rawMin, rawMin));
 
   return {
-    title: clampString(input.title, SCHEMA_LIMITS.SHIFT_TITLE_MAX, 'Plantão') || 'Plantão',
-    locationId: safeLocationId,
-    locationName:
-      clampString(input.locationName, SCHEMA_LIMITS.LOCATION_NAME_MAX, 'Hospital') || 'Hospital',
+    jobId: safeJobId,
+    jobName: safeJobName,
+    jobInitials: safeInitials.slice(0, 3),
+    jobColor: safeColor,
     date: safeDate,
     startTime: safeStart,
     endTime: safeEnd,
-    durationHours: clampNumber(input.durationHours, 0.5, SCHEMA_LIMITS.MAX_DURATION_HOURS, 12),
-    shiftType: input.shiftType,
-    value: clampNumber(input.value, 0, SCHEMA_LIMITS.MAX_VALUE, 0),
-    paymentStatus: input.paymentStatus,
-    paidAt: safePaidAt,
-    notes: clampString(input.notes, SCHEMA_LIMITS.SHIFT_NOTES_MAX, ''),
-    source: input.source === 'ocr' ? 'ocr' : 'manual',
-  };
-}
-
-function sanitizeLocationInput(input: LocationInput): LocationInput {
-  const safeColor = SCHEMA_LIMITS.HEX_COLOR_PATTERN.test(input.color) ? input.color : '#2563EB';
-  return {
-    name: clampString(input.name, SCHEMA_LIMITS.LOCATION_NAME_MAX, 'Novo Local') || 'Novo Local',
-    city: clampString(input.city, SCHEMA_LIMITS.LOCATION_CITY_MAX, ''),
-    default12hRate: clampNumber(input.default12hRate, 0, SCHEMA_LIMITS.MAX_VALUE, 0),
-    default24hRate: clampNumber(input.default24hRate, 0, SCHEMA_LIMITS.MAX_VALUE, 0),
-    color: safeColor,
-    notes: clampString(input.notes, SCHEMA_LIMITS.LOCATION_NOTES_MAX, ''),
+    startMillis: startMs,
+    endMillis: endMs,
+    breakMinutes: Math.round(
+      clampNumber(input.breakMinutes, 0, SCHEMA_LIMITS.MAX_BREAK_MINUTES, 0)
+    ),
+    unpaidBreak: Boolean(input.unpaidBreak),
+    hourlyRate: clampNumber(input.hourlyRate, 0, SCHEMA_LIMITS.MAX_HOURLY_RATE, 0),
+    tips: clampNumber(input.tips, 0, SCHEMA_LIMITS.MAX_TIPS, 0),
+    rawMinutes: rawMin,
+    paidMinutes: paidMin,
+    basePay: clampNumber(input.basePay, 0, 1000000, 0),
+    totalPay: clampNumber(input.totalPay, 0, 1000000, 0),
+    notes: clampString(input.notes, SCHEMA_LIMITS.NOTES_MAX, ''),
+    source: input.source === 'ocr' || input.source === 'clock' ? input.source : 'manual',
   };
 }
 
@@ -90,15 +187,41 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
     const ref = doc(db, 'users', user.uid);
     const snap = await getDoc(ref);
     if (snap.exists()) {
-      return snap.data() as UserProfile;
+      const raw = snap.data() as Record<string, unknown>;
+      const keys = Object.keys(raw);
+      const needsMigration =
+        USER_PROFILE_KEYS.some((k) => !(k in raw)) ||
+        keys.some((k) => !(USER_PROFILE_KEYS as readonly string[]).includes(k));
+
+      const normalized = normalizeUserProfile(user.uid, raw, user);
+
+      if (needsMigration) {
+        const migratedPayload: UserProfile = {
+          ...normalized,
+          createdAt: raw.createdAt ?? serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        await setDoc(ref, migratedPayload);
+        return migratedPayload;
+      }
+
+      return normalized;
     }
+
+    const firstName = getFirstName(user.displayName ?? '');
     const newProfile: UserProfile = {
       uid: user.uid,
       email: clampString(user.email, 254, ''),
-      displayName: clampString(user.displayName, SCHEMA_LIMITS.USER_NAME_MAX, 'Profissional') || 'Profissional',
+      displayName: clampString(firstName, SCHEMA_LIMITS.NAME_MAX, 'Trabalhador') || 'Trabalhador',
       photoURL: clampString(user.photoURL, 1000, ''),
-      specialty: '',
-      registryCode: '',
+      workerName: '',
+      currency: 'EUR',
+      onboardingCompleted: false,
+      theme: 'dark',
+      activeClockJobId: '',
+      activeClockStartMillis: 0,
+      activeClockBreakMinutes: 0,
+      activeBreakStartMillis: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -109,18 +232,84 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
   }
 }
 
-export async function updateUserProfile(
+export function subscribeUserProfile(
   uid: string,
-  updates: Pick<UserProfile, 'displayName' | 'specialty' | 'registryCode' | 'photoURL'>
+  onData: (profile: UserProfile | null) => void,
+  onError: (error: Error) => void
+): Unsubscribe {
+  const path = `users/${uid}`;
+  return onSnapshot(
+    doc(db, 'users', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(normalizeUserProfile(uid, snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function updateUserPreferences(
+  uid: string,
+  updates: Partial<
+    Pick<UserProfile, 'workerName' | 'currency' | 'onboardingCompleted' | 'theme' | 'displayName'>
+  >
+): Promise<void> {
+  const path = `users/${uid}`;
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (updates.workerName !== undefined) {
+    payload.workerName = clampString(updates.workerName, SCHEMA_LIMITS.NAME_MAX, '');
+  }
+  if (updates.currency !== undefined) {
+    payload.currency = updates.currency;
+  }
+  if (updates.onboardingCompleted !== undefined) {
+    payload.onboardingCompleted = Boolean(updates.onboardingCompleted);
+  }
+  if (updates.theme !== undefined) {
+    payload.theme = updates.theme;
+  }
+  if (updates.displayName !== undefined) {
+    payload.displayName =
+      clampString(updates.displayName, SCHEMA_LIMITS.NAME_MAX, 'Trabalhador') || 'Trabalhador';
+  }
+  try {
+    await updateDoc(doc(db, 'users', uid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateActiveClockState(
+  uid: string,
+  state: {
+    activeClockJobId: string;
+    activeClockStartMillis: number;
+    activeClockBreakMinutes: number;
+    activeBreakStartMillis: number;
+  }
 ): Promise<void> {
   const path = `users/${uid}`;
   try {
-    const ref = doc(db, 'users', uid);
-    await updateDoc(ref, {
-      displayName: clampString(updates.displayName, SCHEMA_LIMITS.USER_NAME_MAX, 'Profissional') || 'Profissional',
-      photoURL: clampString(updates.photoURL, 1000, ''),
-      specialty: clampString(updates.specialty, SCHEMA_LIMITS.USER_SPECIALTY_MAX, ''),
-      registryCode: clampString(updates.registryCode, SCHEMA_LIMITS.USER_REGISTRY_MAX, ''),
+    await updateDoc(doc(db, 'users', uid), {
+      activeClockJobId:
+        state.activeClockJobId && SCHEMA_LIMITS.ID_PATTERN.test(state.activeClockJobId)
+          ? state.activeClockJobId
+          : '',
+      activeClockStartMillis: Math.max(0, Math.round(state.activeClockStartMillis)),
+      activeClockBreakMinutes: Math.max(
+        0,
+        Math.min(1440, Math.round(state.activeClockBreakMinutes))
+      ),
+      activeBreakStartMillis: Math.max(0, Math.round(state.activeBreakStartMillis)),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -128,19 +317,19 @@ export async function updateUserProfile(
   }
 }
 
-export function subscribeLocations(
+export function subscribeJobs(
   uid: string,
-  onData: (locations: Location[]) => void,
+  onData: (jobs: Job[]) => void,
   onError: (error: Error) => void
 ): Unsubscribe {
-  const path = 'locations';
+  const path = 'jobs';
   const q = query(collection(db, path), where('ownerId', '==', uid), limit(100));
   return onSnapshot(
     q,
     (snapshot) => {
-      const list: Location[] = snapshot.docs.map((d) => ({
+      const list: Job[] = snapshot.docs.map((d) => ({
         id: d.id,
-        ...(d.data() as Omit<Location, 'id'>),
+        ...(d.data() as Omit<Job, 'id'>),
       }));
       list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
       onData(list);
@@ -155,10 +344,10 @@ export function subscribeLocations(
   );
 }
 
-export async function createLocation(uid: string, input: LocationInput): Promise<string> {
-  const sanitized = sanitizeLocationInput(input);
-  const newRef = doc(collection(db, 'locations'));
-  const path = `locations/${newRef.id}`;
+export async function createJob(uid: string, input: JobInput): Promise<string> {
+  const sanitized = sanitizeJobInput(input);
+  const newRef = doc(collection(db, 'jobs'));
+  const path = `jobs/${newRef.id}`;
   try {
     await setDoc(newRef, {
       ownerId: uid,
@@ -172,11 +361,11 @@ export async function createLocation(uid: string, input: LocationInput): Promise
   }
 }
 
-export async function updateLocation(id: string, input: LocationInput): Promise<void> {
-  const sanitized = sanitizeLocationInput(input);
-  const path = `locations/${id}`;
+export async function updateJob(id: string, input: JobInput): Promise<void> {
+  const sanitized = sanitizeJobInput(input);
+  const path = `jobs/${id}`;
   try {
-    await updateDoc(doc(db, 'locations', id), {
+    await updateDoc(doc(db, 'jobs', id), {
       ...sanitized,
       updatedAt: serverTimestamp(),
     });
@@ -185,10 +374,10 @@ export async function updateLocation(id: string, input: LocationInput): Promise<
   }
 }
 
-export async function deleteLocation(id: string): Promise<void> {
-  const path = `locations/${id}`;
+export async function deleteJob(id: string): Promise<void> {
+  const path = `jobs/${id}`;
   try {
-    await deleteDoc(doc(db, 'locations', id));
+    await deleteDoc(doc(db, 'jobs', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -204,14 +393,94 @@ export function subscribeShifts(
   return onSnapshot(
     q,
     (snapshot) => {
-      const list: Shift[] = snapshot.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<Shift, 'id'>),
-      }));
+      const list: Shift[] = snapshot.docs.map((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        const jobName =
+          clampString(raw.jobName ?? raw.locationName, SCHEMA_LIMITS.NAME_MAX, 'Trabalho') ||
+          'Trabalho';
+        const date = SCHEMA_LIMITS.DATE_PATTERN.test(String(raw.date ?? ''))
+          ? String(raw.date)
+          : new Date().toISOString().slice(0, 10);
+        const startTime = SCHEMA_LIMITS.TIME_PATTERN.test(String(raw.startTime ?? ''))
+          ? String(raw.startTime)
+          : '09:00';
+        const endTime = SCHEMA_LIMITS.TIME_PATTERN.test(String(raw.endTime ?? ''))
+          ? String(raw.endTime)
+          : '17:30';
+        const breakMinutes = Math.max(0, Math.round(Number(raw.breakMinutes) || 0));
+        const unpaidBreak = raw.unpaidBreak !== undefined ? Boolean(raw.unpaidBreak) : true;
+        const hasHourlyRate = raw.hourlyRate !== undefined;
+        const legacyTotal = !hasHourlyRate && raw.totalPay === undefined && raw.value !== undefined
+          ? Math.max(0, Number(raw.value) || 0)
+          : null;
+        const tips = Math.max(0, Number(raw.tips) || 0);
+
+        const baseComputed = computeShiftMetrics({
+          date,
+          startTime,
+          endTime,
+          breakMinutes,
+          unpaidBreak,
+          hourlyRate: hasHourlyRate ? Math.max(0, Number(raw.hourlyRate) || 0) : 0,
+          tips,
+        });
+
+        const derivedHourlyRate =
+          legacyTotal !== null
+            ? baseComputed.paidMinutes > 0
+              ? Math.round((legacyTotal / (baseComputed.paidMinutes / 60)) * 100) / 100
+              : 0
+            : Math.max(0, Number(raw.hourlyRate) || 0);
+
+        const rawSource = String(raw.source ?? 'manual');
+        const source =
+          rawSource === 'ocr' || rawSource === 'clock' ? rawSource : 'manual';
+
+        return {
+          id: d.id,
+          ownerId: String(raw.ownerId ?? uid),
+          jobId: typeof raw.jobId === 'string' ? raw.jobId : '',
+          jobName,
+          jobInitials:
+            clampString(raw.jobInitials, 3, '').toUpperCase() || getJobInitials(jobName),
+          jobColor: SCHEMA_LIMITS.HEX_COLOR_PATTERN.test(String(raw.jobColor ?? ''))
+            ? String(raw.jobColor)
+            : '#2979FF',
+          date,
+          startTime,
+          endTime,
+          startMillis: Number(raw.startMillis) || baseComputed.startMillis,
+          endMillis: Number(raw.endMillis) || baseComputed.endMillis,
+          breakMinutes,
+          unpaidBreak,
+          hourlyRate: derivedHourlyRate,
+          tips,
+          rawMinutes: Number.isFinite(Number(raw.rawMinutes))
+            ? Number(raw.rawMinutes)
+            : baseComputed.rawMinutes,
+          paidMinutes: Number.isFinite(Number(raw.paidMinutes))
+            ? Number(raw.paidMinutes)
+            : baseComputed.paidMinutes,
+          basePay: Number.isFinite(Number(raw.basePay))
+            ? Number(raw.basePay)
+            : legacyTotal !== null
+            ? legacyTotal
+            : baseComputed.basePay,
+          totalPay: Number.isFinite(Number(raw.totalPay))
+            ? Number(raw.totalPay)
+            : legacyTotal !== null
+            ? Math.round((legacyTotal + tips) * 100) / 100
+            : baseComputed.totalPay,
+          notes: clampString(raw.notes, SCHEMA_LIMITS.NOTES_MAX, ''),
+          source,
+          createdAt: raw.createdAt,
+          updatedAt: raw.updatedAt,
+        };
+      });
       list.sort((a, b) => {
-        const dateCmp = a.date.localeCompare(b.date);
+        const dateCmp = b.date.localeCompare(a.date);
         if (dateCmp !== 0) return dateCmp;
-        return a.startTime.localeCompare(b.startTime);
+        return b.startMillis - a.startMillis;
       });
       onData(list);
     },
@@ -271,46 +540,52 @@ export async function createShiftsBatch(uid: string, inputs: ShiftInput[]): Prom
   }
 }
 
-export async function updateShiftDetails(id: string, input: ShiftInput): Promise<void> {
+export async function updateShift(id: string, input: ShiftInput): Promise<void> {
   const sanitized = sanitizeShiftInput(input);
   const path = `shifts/${id}`;
+  const ref = doc(db, 'shifts', id);
   try {
-    await updateDoc(doc(db, 'shifts', id), {
-      title: sanitized.title,
-      locationId: sanitized.locationId,
-      locationName: sanitized.locationName,
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const raw = snap.data() as Record<string, unknown>;
+      const keys = Object.keys(raw);
+      const isLegacy =
+        SHIFT_KEYS.some((k) => !(k in raw)) ||
+        keys.some((k) => !(SHIFT_KEYS as readonly string[]).includes(k));
+      if (isLegacy) {
+        await setDoc(ref, {
+          ownerId: String(raw.ownerId ?? ''),
+          ...sanitized,
+          source:
+            raw.source === 'ocr' || raw.source === 'clock' || raw.source === 'manual'
+              ? raw.source
+              : sanitized.source,
+          createdAt: raw.createdAt ?? serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      }
+    }
+
+    await updateDoc(ref, {
+      jobId: sanitized.jobId,
+      jobName: sanitized.jobName,
+      jobInitials: sanitized.jobInitials,
+      jobColor: sanitized.jobColor,
       date: sanitized.date,
       startTime: sanitized.startTime,
       endTime: sanitized.endTime,
-      durationHours: sanitized.durationHours,
-      shiftType: sanitized.shiftType,
-      value: sanitized.value,
-      paymentStatus: sanitized.paymentStatus,
-      paidAt: sanitized.paidAt,
+      startMillis: sanitized.startMillis,
+      endMillis: sanitized.endMillis,
+      breakMinutes: sanitized.breakMinutes,
+      unpaidBreak: sanitized.unpaidBreak,
+      hourlyRate: sanitized.hourlyRate,
+      tips: sanitized.tips,
+      rawMinutes: sanitized.rawMinutes,
+      paidMinutes: sanitized.paidMinutes,
+      basePay: sanitized.basePay,
+      totalPay: sanitized.totalPay,
       notes: sanitized.notes,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
-}
-
-export async function toggleShiftPayment(
-  id: string,
-  paymentStatus: PaymentStatus,
-  paidAt: string
-): Promise<void> {
-  const path = `shifts/${id}`;
-  const safePaidAt =
-    paymentStatus === 'pago'
-      ? SCHEMA_LIMITS.DATE_PATTERN.test(paidAt)
-        ? paidAt
-        : new Date().toISOString().slice(0, 10)
-      : '';
-  try {
-    await updateDoc(doc(db, 'shifts', id), {
-      paymentStatus,
-      paidAt: safePaidAt,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

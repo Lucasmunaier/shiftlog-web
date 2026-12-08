@@ -38,10 +38,11 @@ export default async function handler(req: VercelRequest, res: ServerResponse) {
     const result = await processScheduleOcr(body);
     return sendJson(res, 200, result);
   } catch (error) {
-    console.error('Vercel OCR schedule error:', error);
     if (error instanceof OcrValidationError) {
+      console.warn(`Vercel OCR handled (${error.statusCode}): ${error.message}`);
       return sendJson(res, error.statusCode, { error: error.message });
     }
+    console.error('Vercel OCR schedule error:', error);
     const message =
       error instanceof Error ? error.message : 'Erro inesperado ao processar OCR da escala.';
     return sendJson(res, 500, { error: message });
