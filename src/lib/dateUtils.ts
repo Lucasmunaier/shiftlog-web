@@ -67,6 +67,33 @@ export function formatDurationHM(totalMinutes: number): string {
   return `${h}h ${String(m).padStart(2, '0')}m`;
 }
 
+export function formatDecimalHours(totalMinutes: number): string {
+  const safe = Math.max(0, totalMinutes);
+  return (safe / 60).toFixed(2);
+}
+
+export function formatShiftDateWorkLog(isoDate: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate;
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  const weekday = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'][dt.getDay()];
+  const monthAbbr = [
+    'jan',
+    'fev',
+    'mar',
+    'abr',
+    'mai',
+    'jun',
+    'jul',
+    'ago',
+    'set',
+    'out',
+    'nov',
+    'dez',
+  ][(m || 1) - 1];
+  return `${weekday}, ${d} ${monthAbbr}`;
+}
+
 export function formatTimerHMS(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
   const h = Math.floor(safe / 3600);
