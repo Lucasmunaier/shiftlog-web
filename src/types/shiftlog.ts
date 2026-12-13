@@ -52,6 +52,20 @@ export const SCHEMA_LIMITS = {
   MAX_RAW_MINUTES: 2880,
 } as const;
 
+export type LanguageCode = 'pt' | 'en' | 'es';
+
+export interface LanguageOption {
+  code: LanguageCode;
+  label: string;
+  flag: string;
+}
+
+export const SUPPORTED_LANGUAGES: LanguageOption[] = [
+  { code: 'pt', label: 'Português', flag: '🇧🇷' },
+  { code: 'en', label: 'English', flag: '🇮🇪' },
+  { code: 'es', label: 'Español', flag: '🇪🇸' },
+];
+
 export interface UserProfile {
   uid: string;
   email: string;
@@ -59,6 +73,7 @@ export interface UserProfile {
   photoURL: string;
   workerName: string;
   currency: CurrencyCode;
+  language: LanguageCode;
   onboardingCompleted: boolean;
   theme: ThemeMode;
   activeClockJobId: string;
@@ -75,6 +90,7 @@ export interface Job {
   name: string;
   initials: string;
   hourlyRate: number;
+  sundayRate?: number;
   defaultBreakMinutes: number;
   unpaidBreak: boolean;
   color: string;
@@ -86,6 +102,7 @@ export interface JobInput {
   name: string;
   initials: string;
   hourlyRate: number;
+  sundayRate?: number;
   defaultBreakMinutes: number;
   unpaidBreak: boolean;
   color: string;

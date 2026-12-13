@@ -13,7 +13,9 @@ import {
   formatDurationHM,
   formatMoney,
   getJobInitials,
+  getJobRateForDate,
   getTodayIso,
+  isSunday,
 } from '../lib/dateUtils';
 
 interface ShiftModalProps {
@@ -77,16 +79,19 @@ export function ShiftModal({
     } else {
       const preferredJob =
         jobs.find((j) => j.id === defaultJobId) ?? jobs[0] ?? null;
+      const targetDate = initialDate || getTodayIso();
+      const initialRate = getJobRateForDate(preferredJob, targetDate);
+
       setJobId(preferredJob?.id ?? '');
       setJobName(preferredJob?.name ?? '');
       setJobInitials(preferredJob?.initials ?? 'JB');
       setJobColor(preferredJob?.color ?? JOB_COLORS[0]);
-      setDate(initialDate || getTodayIso());
+      setDate(targetDate);
       setStartTime('09:00');
       setEndTime('17:30');
       setBreakMinutes(String(preferredJob?.defaultBreakMinutes ?? 30));
       setUnpaidBreak(preferredJob?.unpaidBreak ?? true);
-      setHourlyRate(String(preferredJob?.hourlyRate ?? '14.15'));
+      setHourlyRate(String(initialRate));
       setTips('0');
       setNotes('');
     }
@@ -104,6 +109,14 @@ export function ShiftModal({
     });
   }, [date, startTime, endTime, breakMinutes, unpaidBreak, hourlyRate, tips]);
 
+  const selectedJobObj = useMemo(() => {
+    return jobs.find((j) => j.id === jobId) ?? null;
+  }, [jobs, jobId]);
+
+  const isSundayRateActive = useMemo(() => {
+    return isSunday(date) && typeof selectedJobObj?.sundayRate === 'number' && selectedJobObj.sundayRate > 0;
+  }, [date, selectedJobObj]);
+
   if (!isOpen) return null;
 
   const isOvernight = endTime < startTime;
@@ -115,9 +128,16 @@ export function ShiftModal({
       setJobName(found.name);
       setJobInitials(found.initials);
       setJobColor(found.color);
-      setHourlyRate(String(found.hourlyRate));
+      setHourlyRate(String(getJobRateForDate(found, date)));
       setBreakMinutes(String(found.defaultBreakMinutes));
       setUnpaidBreak(found.unpaidBreak);
+    }
+  };
+
+  const handleDateChange = (nextDate: string) => {
+    setDate(nextDate);
+    if (selectedJobObj) {
+      setHourlyRate(String(getJobRateForDate(selectedJobObj, nextDate)));
     }
   };
 
@@ -268,7 +288,7 @@ export function ShiftModal({
                 type="date"
                 required
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
+                onChange={(e) => handleDateChange(e.target.value)}
                 className="w-full px-2.5 py-2.5 text-xs font-mono tabular-nums rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13] text-slate-900 dark:text-[#F3F4F6] focus:outline-none focus:ring-2 focus:ring-[#2979FF]"
               />
             </div>
@@ -360,6 +380,11 @@ export function ShiftModal({
                 onChange={(e) => setHourlyRate(e.target.value)}
                 className="w-full px-3 py-2.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13] text-slate-900 dark:text-[#F3F4F6] focus:outline-none focus:ring-2 focus:ring-[#2979FF]"
               />
+              {isSundayRateActive && (
+                <div className="mt-1.5 p-2 rounded-lg bg-[#132D5E] border border-[#2979FF]/40 text-[#60A5FA] text-[11px] font-medium flex items-center gap-1.5">
+                  <span>⭐ Taxa de Domingo ativa ({formatMoney(selectedJobObj?.sundayRate ?? 0, currency)}/h)</span>
+                </div>
+              )}
             </div>
 
             <div>

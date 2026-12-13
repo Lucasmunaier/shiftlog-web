@@ -9,8 +9,10 @@ import {
   Plus,
   TableProperties,
 } from 'lucide-react';
-import { CurrencyCode, Shift } from '../types/shiftlog';
+import { CurrencyCode, LanguageCode, Shift } from '../types/shiftlog';
 import {
+  MONTH_NAMES_LOWER_EN,
+  MONTH_NAMES_LOWER_ES,
   MONTH_NAMES_LOWER_PT,
   WEEKDAY_MON_FIRST_PT,
   formatDecimalHours,
@@ -28,6 +30,7 @@ interface CalendarViewProps {
   monthIndex: number;
   shifts: Shift[];
   currency: CurrencyCode;
+  lang?: LanguageCode;
   onPrevMonth: () => void;
   onNextMonth: () => void;
   onAddShiftForDate: (isoDate: string) => void;
@@ -42,6 +45,7 @@ export function CalendarView({
   monthIndex,
   shifts,
   currency,
+  lang = 'pt',
   onPrevMonth,
   onNextMonth,
   onAddShiftForDate,
@@ -101,7 +105,16 @@ export function CalendarView({
   }, [year, monthIndex]);
 
   const monthKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
-  const monthLabel = `${MONTH_NAMES_LOWER_PT[monthIndex]} de ${year}`;
+  const monthName =
+    lang === 'en'
+      ? MONTH_NAMES_LOWER_EN[monthIndex]
+      : lang === 'es'
+      ? MONTH_NAMES_LOWER_ES[monthIndex]
+      : MONTH_NAMES_LOWER_PT[monthIndex];
+  const monthLabel =
+    lang === 'en'
+      ? `${monthName.charAt(0).toUpperCase() + monthName.slice(1)} ${year}`
+      : `${monthName} de ${year}`;
 
   const monthShifts = useMemo(
     () => shifts.filter((s) => s.date.startsWith(monthKey)),
@@ -549,7 +562,7 @@ export function CalendarView({
                           <td className="py-3 px-4 border-r border-slate-200 dark:border-[#1F2733] align-middle">
                             <div className="min-w-0">
                               <p className="font-semibold text-xs text-slate-900 dark:text-[#F3F4F6]">
-                                {formatShiftDateWorkLog(shift.date)}
+                                {formatShiftDateWorkLog(shift.date, lang)}
                               </p>
                               <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                                 <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-[#9CA3AF]">

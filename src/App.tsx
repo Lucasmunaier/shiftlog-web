@@ -31,11 +31,13 @@ import {
 } from './lib/shiftService';
 import { getFirstName, getTodayIso, MONTH_NAMES_LOWER_PT } from './lib/dateUtils';
 import { exportShiftsToPDF } from './lib/exportReports';
+import { getTranslations } from './lib/i18n';
 import {
   AppTab,
   CurrencyCode,
   Job,
   JobInput,
+  LanguageCode,
   Shift,
   ShiftInput,
   ThemeMode,
@@ -303,11 +305,18 @@ function ShiftLogApp() {
     const monthKey = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
     const monthShifts = filteredShifts.filter((s) => s.date.startsWith(monthKey));
     const periodLabel = `${MONTH_NAMES_LOWER_PT[currentMonth]} de ${currentYear}`;
+    const currentLanguage: LanguageCode =
+      userProfile?.language ||
+      (typeof window !== 'undefined'
+        ? (localStorage.getItem('shiftlog_lang') as LanguageCode)
+        : 'pt') ||
+      'pt';
     exportShiftsToPDF(monthShifts, {
       workerName: userProfile?.workerName || user?.displayName || 'Trabalhador',
       periodLabel,
       currency: userProfile?.currency ?? 'EUR',
       filename: `shiftlog-${monthKey}.pdf`,
+      lang: currentLanguage,
     });
     showToast('PDF exportado.');
   };
@@ -344,19 +353,26 @@ function ShiftLogApp() {
 
   const profile = userProfile!;
   const currency = profile.currency || 'EUR';
+  const currentLanguage: LanguageCode =
+    profile.language ||
+    (typeof window !== 'undefined'
+      ? (localStorage.getItem('shiftlog_lang') as LanguageCode)
+      : 'pt') ||
+    'pt';
+  const t = getTranslations(currentLanguage);
   const monthKey = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
 
   const navItems: Array<{ key: AppTab; label: string; icon: typeof Clock }> = [
-    { key: 'clock', label: 'Clock', icon: Clock },
-    { key: 'jobs', label: 'Jobs', icon: Briefcase },
-    { key: 'calendar', label: 'Calendar', icon: CalendarDays },
-    { key: 'report', label: 'Report', icon: FileBarChart2 },
-    { key: 'settings', label: 'Settings', icon: Settings },
+    { key: 'clock', label: t.tabs.clock, icon: Clock },
+    { key: 'jobs', label: t.tabs.jobs, icon: Briefcase },
+    { key: 'calendar', label: t.tabs.calendar, icon: CalendarDays },
+    { key: 'report', label: t.tabs.report, icon: FileBarChart2 },
+    { key: 'settings', label: t.tabs.settings, icon: Settings },
   ];
 
   const badgeInitials = activeFilterJob?.initials ?? 'TD';
   const badgeColor = activeFilterJob?.color ?? '#2979FF';
-  const badgeTitle = activeFilterJob?.name ?? 'Todos os locais';
+  const badgeTitle = activeFilterJob?.name ?? t.topBar.allJobs;
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#0B0E13] text-slate-900 dark:text-[#F3F4F6] flex">
@@ -440,7 +456,7 @@ function ShiftLogApp() {
                   <span className="w-6 h-6 rounded-full bg-[#2979FF] text-white text-[10px] font-bold flex items-center justify-center">
                     TD
                   </span>
-                  <span>Todos os locais</span>
+                  <span>{t.topBar.allJobs}</span>
                 </button>
 
                 {jobs.map((j) => (
@@ -478,7 +494,7 @@ function ShiftLogApp() {
                     className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold text-[#60A5FA] hover:bg-[#132D5E]/40 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
-                    Adicionar novo local
+                    {t.topBar.addNewJob}
                   </button>
                 </div>
               </div>
@@ -494,8 +510,8 @@ function ShiftLogApp() {
             <button
               type="button"
               onClick={() => setOcrModalOpen(true)}
-              title="Ler Escala (OCR)"
-              aria-label="Ler Escala (OCR)"
+              title={t.topBar.scanRoster}
+              aria-label={t.topBar.scanRoster}
               className="min-h-[40px] px-3 rounded-xl bg-[#132D5E] border border-[#2979FF]/40 text-[#60A5FA] hover:bg-[#2979FF] hover:text-white inline-flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer"
             >
               <ScanText className="w-4 h-4" />
@@ -516,7 +532,7 @@ function ShiftLogApp() {
                 <div className="absolute right-0 mt-1.5 w-60 rounded-2xl bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] shadow-2xl p-2 z-50 space-y-1">
                   <div className="px-3 py-2 border-b border-slate-100 dark:border-[#1F2733]">
                     <p className="text-[10px] uppercase tracking-wider text-slate-400 dark:text-[#9CA3AF]">
-                      Nome na escala (OCR)
+                      {t.topBar.rosterName}
                     </p>
                     <p className="text-xs font-bold text-[#60A5FA] truncate mt-0.5">
                       {profile.workerName || 'Não configurado'}
@@ -529,7 +545,7 @@ function ShiftLogApp() {
                     className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-[#F3F4F6] hover:bg-slate-100 dark:hover:bg-[#1C222D] cursor-pointer"
                   >
                     <FileBarChart2 className="w-4 h-4 text-[#34D399]" />
-                    Exportar PDF do Mês
+                    {t.topBar.exportPdf}
                   </button>
 
                   <button
@@ -541,7 +557,7 @@ function ShiftLogApp() {
                     className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-[#F3F4F6] hover:bg-slate-100 dark:hover:bg-[#1C222D] cursor-pointer"
                   >
                     <Settings className="w-4 h-4 text-[#9CA3AF]" />
-                    Configurações
+                    {t.tabs.settings}
                   </button>
 
                   <button
@@ -550,7 +566,7 @@ function ShiftLogApp() {
                     className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-[#F87171] hover:bg-[#3B181C] cursor-pointer"
                   >
                     <LogOut className="w-4 h-4" />
-                    Sair
+                    {t.topBar.logout}
                   </button>
                 </div>
               )}
@@ -588,6 +604,7 @@ function ShiftLogApp() {
                   monthIndex={currentMonth}
                   shifts={filteredShifts}
                   currency={currency}
+                  lang={currentLanguage}
                   onPrevMonth={handlePrevMonth}
                   onNextMonth={handleNextMonth}
                   onAddShiftForDate={(isoDate) => {
@@ -655,6 +672,7 @@ function ShiftLogApp() {
                   shifts={filteredShifts}
                   workerName={profile.workerName || profile.displayName}
                   currency={currency}
+                  lang={currentLanguage}
                   onPrevMonth={handlePrevMonth}
                   onNextMonth={handleNextMonth}
                 />

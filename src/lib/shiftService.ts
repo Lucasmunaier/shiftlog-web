@@ -21,6 +21,7 @@ import {
   CurrencyCode,
   Job,
   JobInput,
+  LanguageCode,
   SCHEMA_LIMITS,
   Shift,
   ShiftInput,
@@ -35,6 +36,7 @@ const USER_PROFILE_KEYS = [
   'photoURL',
   'workerName',
   'currency',
+  'language',
   'onboardingCompleted',
   'theme',
   'activeClockJobId',
@@ -73,6 +75,8 @@ const SHIFT_KEYS = [
 function normalizeUserProfile(uid: string, raw: Record<string, unknown>, fallbackUser?: User): UserProfile {
   const rawCurrency = String(raw.currency ?? 'EUR') as CurrencyCode;
   const currency: CurrencyCode = rawCurrency in CURRENCY_MAP ? rawCurrency : 'EUR';
+  const rawLang = String(raw.language ?? (typeof window !== 'undefined' ? localStorage.getItem('shiftlog_lang') : 'pt')) as LanguageCode;
+  const language: LanguageCode = rawLang === 'en' || rawLang === 'es' ? rawLang : 'pt';
   const theme: ThemeMode = raw.theme === 'light' ? 'light' : 'dark';
   const activeClockJobId =
     typeof raw.activeClockJobId === 'string' && SCHEMA_LIMITS.ID_PATTERN.test(raw.activeClockJobId)
@@ -91,6 +95,7 @@ function normalizeUserProfile(uid: string, raw: Record<string, unknown>, fallbac
     photoURL: clampString(raw.photoURL ?? fallbackUser?.photoURL, 1000, ''),
     workerName: clampString(raw.workerName, SCHEMA_LIMITS.NAME_MAX, ''),
     currency,
+    language,
     onboardingCompleted: Boolean(raw.onboardingCompleted),
     theme,
     activeClockJobId,
@@ -121,11 +126,16 @@ function sanitizeJobInput(input: JobInput): JobInput {
   const safeInitials =
     clampString(input.initials, 3, '').toUpperCase() || getJobInitials(safeName);
   const safeColor = SCHEMA_LIMITS.HEX_COLOR_PATTERN.test(input.color) ? input.color : '#2979FF';
+  const sundayRate =
+    input.sundayRate !== undefined
+      ? clampNumber(input.sundayRate, 0, SCHEMA_LIMITS.MAX_HOURLY_RATE, 0)
+      : 0;
 
   return {
     name: safeName,
     initials: safeInitials.slice(0, 3),
-    hourlyRate: clampNumber(input.hourlyRate, 0, SCHEMA_LIMITS.MAX_HOURLY_RATE, 0),
+    hourlyRate: clampNumber(input.hourlyRate, 0, SCHEMA_LIMITS.MAX_HOURLY_RATE, 14.15),
+    sundayRate: Math.max(0, sundayRate),
     defaultBreakMinutes: Math.round(
       clampNumber(input.defaultBreakMinutes, 0, SCHEMA_LIMITS.MAX_BREAK_MINUTES, 30)
     ),
@@ -209,6 +219,8 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
     }
 
     const firstName = getFirstName(user.displayName ?? '');
+    const localLang = (typeof window !== 'undefined' ? localStorage.getItem('shiftlog_lang') : 'pt') as LanguageCode;
+    const lang: LanguageCode = localLang === 'en' || localLang === 'es' ? localLang : 'pt';
     const newProfile: UserProfile = {
       uid: user.uid,
       email: clampString(user.email, 254, ''),
@@ -216,6 +228,7 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
       photoURL: clampString(user.photoURL, 1000, ''),
       workerName: '',
       currency: 'EUR',
+      language: lang,
       onboardingCompleted: false,
       theme: 'dark',
       activeClockJobId: '',
@@ -260,7 +273,7 @@ export function subscribeUserProfile(
 export async function updateUserPreferences(
   uid: string,
   updates: Partial<
-    Pick<UserProfile, 'workerName' | 'currency' | 'onboardingCompleted' | 'theme' | 'displayName'>
+    Pick<UserProfile, 'workerName' | 'currency' | 'language' | 'onboardingCompleted' | 'theme' | 'displayName'>
   >
 ): Promise<void> {
   const path = `users/${uid}`;
@@ -270,6 +283,12 @@ export async function updateUserPreferences(
   }
   if (updates.currency !== undefined) {
     payload.currency = updates.currency;
+  }
+  if (updates.language !== undefined) {
+    payload.language = updates.language;
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('shiftlog_lang', updates.language);
+    }
   }
   if (updates.onboardingCompleted !== undefined) {
     payload.onboardingCompleted = Boolean(updates.onboardingCompleted);
@@ -327,10 +346,22 @@ export function subscribeJobs(
   return onSnapshot(
     q,
     (snapshot) => {
-      const list: Job[] = snapshot.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<Job, 'id'>),
-      }));
+      const list: Job[] = snapshot.docs.map((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        return {
+          id: d.id,
+          ownerId: String(raw.ownerId ?? uid),
+          name: String(raw.name ?? 'Trabalho'),
+          initials: String(raw.initials ?? 'JB'),
+          hourlyRate: Number(raw.hourlyRate) >= 0 ? Number(raw.hourlyRate) : 14.15,
+          sundayRate: Number(raw.sundayRate) > 0 ? Number(raw.sundayRate) : 0,
+          defaultBreakMinutes: Math.max(0, Number(raw.defaultBreakMinutes) || 0),
+          unpaidBreak: raw.unpaidBreak !== undefined ? Boolean(raw.unpaidBreak) : true,
+          color: String(raw.color ?? '#2979FF'),
+          createdAt: raw.createdAt,
+          updatedAt: raw.updatedAt,
+        };
+      });
       list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
       onData(list);
     },

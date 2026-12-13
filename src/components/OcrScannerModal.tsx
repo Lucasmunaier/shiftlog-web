@@ -25,6 +25,8 @@ import {
   formatDurationHM,
   formatMoney,
   getJobInitials,
+  getJobRateForDate,
+  isSunday,
 } from '../lib/dateUtils';
 
 interface OcrScannerModalProps {
@@ -249,13 +251,14 @@ export function OcrScannerModal({
     setErrorMsg(null);
     try {
       const inputs: ShiftInput[] = chosen.map((row) => {
+        const shiftRate = activeJob ? getJobRateForDate(activeJob, row.date) : effectiveRate;
         const metrics = computeShiftMetrics({
           date: row.date,
           startTime: row.startTime,
           endTime: row.endTime,
           breakMinutes: effectiveBreak,
           unpaidBreak: effectiveUnpaid,
-          hourlyRate: effectiveRate,
+          hourlyRate: shiftRate,
           tips: 0,
         });
         return {
@@ -270,7 +273,7 @@ export function OcrScannerModal({
           endMillis: metrics.endMillis,
           breakMinutes: effectiveBreak,
           unpaidBreak: effectiveUnpaid,
-          hourlyRate: effectiveRate,
+          hourlyRate: shiftRate,
           tips: 0,
           rawMinutes: metrics.rawMinutes,
           paidMinutes: metrics.paidMinutes,
@@ -510,15 +513,17 @@ export function OcrScannerModal({
 
               <div className="space-y-2">
                 {scannedShifts.map((row) => {
+                  const shiftRate = activeJob ? getJobRateForDate(activeJob, row.date) : effectiveRate;
                   const preview = computeShiftMetrics({
                     date: row.date,
                     startTime: row.startTime,
                     endTime: row.endTime,
                     breakMinutes: effectiveBreak,
                     unpaidBreak: effectiveUnpaid,
-                    hourlyRate: effectiveRate,
+                    hourlyRate: shiftRate,
                     tips: 0,
                   });
+                  const isSun = isSunday(row.date);
                   return (
                     <div
                       key={row.tempId}
@@ -540,6 +545,11 @@ export function OcrScannerModal({
                             <Square className="w-4 h-4 text-[#9CA3AF]" />
                           )}
                           <span>Incluir turno</span>
+                          {isSun && typeof activeJob?.sundayRate === 'number' && activeJob.sundayRate > 0 && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-[#132D5E] text-[#60A5FA] border border-[#2979FF]/40">
+                              ⭐ Dom ({formatMoney(activeJob.sundayRate, currency)}/h)
+                            </span>
+                          )}
                         </button>
 
                         <div className="flex items-center gap-2">

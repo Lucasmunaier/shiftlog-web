@@ -35,6 +35,7 @@ export function JobsView({
   const [initials, setInitials] = useState('');
   const [initialsEdited, setInitialsEdited] = useState(false);
   const [hourlyRate, setHourlyRate] = useState('14.15');
+  const [sundayRate, setSundayRate] = useState('0');
   const [defaultBreakMinutes, setDefaultBreakMinutes] = useState('30');
   const [unpaidBreak, setUnpaidBreak] = useState(true);
   const [color, setColor] = useState(JOB_COLORS[0]);
@@ -61,6 +62,7 @@ export function JobsView({
     setInitials('');
     setInitialsEdited(false);
     setHourlyRate('14.15');
+    setSundayRate('0');
     setDefaultBreakMinutes('30');
     setUnpaidBreak(true);
     setColor(JOB_COLORS[jobs.length % JOB_COLORS.length]);
@@ -81,6 +83,7 @@ export function JobsView({
     setInitials(job.initials);
     setInitialsEdited(true);
     setHourlyRate(String(job.hourlyRate));
+    setSundayRate(String(job.sundayRate ?? '0'));
     setDefaultBreakMinutes(String(job.defaultBreakMinutes));
     setUnpaidBreak(job.unpaidBreak);
     setColor(job.color);
@@ -102,6 +105,7 @@ export function JobsView({
         name: name.trim(),
         initials: (initials.trim() || getJobInitials(name)).toUpperCase().slice(0, 3),
         hourlyRate: Math.max(0, Number(hourlyRate.replace(',', '.')) || 0),
+        sundayRate: Math.max(0, Number(sundayRate.replace(',', '.')) || 0),
         defaultBreakMinutes: Math.max(0, Math.round(Number(defaultBreakMinutes) || 0)),
         unpaidBreak,
         color,
@@ -181,9 +185,16 @@ export function JobsView({
                       <h3 className="text-sm font-bold text-slate-900 dark:text-[#F3F4F6] truncate">
                         {job.name}
                       </h3>
-                      <p className="font-mono text-xs tabular-nums text-[#60A5FA] font-semibold">
-                        {formatMoney(job.hourlyRate, currency)}/h
-                      </p>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="font-mono text-xs tabular-nums text-[#60A5FA] font-semibold">
+                          {formatMoney(job.hourlyRate, currency)}/h
+                        </p>
+                        {typeof job.sundayRate === 'number' && job.sundayRate > 0 && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-[#132D5E] text-[#60A5FA] border border-[#2979FF]/30">
+                            Dom: {formatMoney(job.sundayRate, currency)}/h
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -331,7 +342,7 @@ export function JobsView({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-[#9CA3AF] mb-1.5">
-                  Valor / hora
+                  Valor / hora padrão
                 </label>
                 <input
                   type="number"
@@ -344,18 +355,37 @@ export function JobsView({
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-[#9CA3AF] mb-1.5">
-                  Pausa padrão (min)
+                  Taxa Domingo (€/h)
                 </label>
                 <input
                   type="number"
-                  step="5"
+                  step="0.01"
                   min="0"
-                  max="480"
-                  value={defaultBreakMinutes}
-                  onChange={(e) => setDefaultBreakMinutes(e.target.value)}
+                  value={sundayRate}
+                  onChange={(e) => setSundayRate(e.target.value)}
+                  placeholder="0 (mesma taxa)"
                   className="w-full px-3 py-2.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13]"
                 />
               </div>
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-[#132D5E]/30 border border-[#2979FF]/30 text-[11px] text-[#60A5FA]">
+              ⭐ <strong>Regra da Irlanda:</strong> domingos têm remuneração adicional. Ao registrar ou ler turnos de domingo por foto, o ShiftLog aplicará esta taxa automaticamente.
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-[#9CA3AF] mb-1.5">
+                Pausa padrão (minutos)
+              </label>
+              <input
+                type="number"
+                step="5"
+                min="0"
+                max="480"
+                value={defaultBreakMinutes}
+                onChange={(e) => setDefaultBreakMinutes(e.target.value)}
+                className="w-full px-3 py-2.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13]"
+              />
             </div>
 
             <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-100 dark:bg-[#1C222D] border border-slate-200 dark:border-[#1F2733] cursor-pointer">

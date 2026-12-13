@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
-import { Check, LogOut, Moon, Sun, UserCheck } from 'lucide-react';
+import { Check, Globe, LogOut, Moon, Sun, UserCheck } from 'lucide-react';
 import {
   CURRENCIES,
   CurrencyCode,
+  LanguageCode,
   SCHEMA_LIMITS,
+  SUPPORTED_LANGUAGES,
   ThemeMode,
   UserProfile,
 } from '../types/shiftlog';
 import { PWAInstallButton } from './PWAInstallButton';
+import { getTranslations } from '../lib/i18n';
 
 interface SettingsViewProps {
   profile: UserProfile;
@@ -15,6 +18,7 @@ interface SettingsViewProps {
     workerName?: string;
     currency?: CurrencyCode;
     theme?: ThemeMode;
+    language?: LanguageCode;
   }) => Promise<void>;
   onSignOut: () => Promise<void>;
 }
@@ -24,6 +28,7 @@ export function SettingsView({
   onUpdatePreferences,
   onSignOut,
 }: SettingsViewProps) {
+  const t = getTranslations(profile.language || 'pt');
   const [workerName, setWorkerName] = useState(profile.workerName);
   const [isSavingName, setIsSavingName] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -43,7 +48,7 @@ export function SettingsView({
 
   return (
     <div className="space-y-4 pb-20 sm:pb-8 max-w-2xl">
-      <h2 className="text-lg font-bold text-slate-900 dark:text-[#F3F4F6]">Configurações</h2>
+      <h2 className="text-lg font-bold text-slate-900 dark:text-[#F3F4F6]">{t.settings.title}</h2>
 
       {/* OCR Worker Name */}
       <form
@@ -53,11 +58,11 @@ export function SettingsView({
         <div className="flex items-center gap-2">
           <UserCheck className="w-4 h-4 text-[#60A5FA]" />
           <h3 className="text-sm font-bold text-slate-900 dark:text-[#F3F4F6]">
-            Nome na Escala (OCR)
+            {t.settings.workerName}
           </h3>
         </div>
         <p className="text-xs text-slate-500 dark:text-[#9CA3AF]">
-          Usado pelo leitor de fotos da escala para filtrar apenas os seus turnos.
+          {t.settings.workerNameHelp}
         </p>
         <div className="flex gap-2">
           <input
@@ -88,9 +93,39 @@ export function SettingsView({
         </div>
       </form>
 
+      {/* Language Selector */}
+      <div className="bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-[20px] p-5 space-y-3">
+        <div className="flex items-center gap-2">
+          <Globe className="w-4 h-4 text-[#60A5FA]" />
+          <h3 className="text-sm font-bold text-slate-900 dark:text-[#F3F4F6]">
+            {t.settings.language}
+          </h3>
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          {SUPPORTED_LANGUAGES.map((l) => {
+            const active = (profile.language || 'pt') === l.code;
+            return (
+              <button
+                key={l.code}
+                type="button"
+                onClick={() => onUpdatePreferences({ language: l.code })}
+                className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
+                  active
+                    ? 'bg-[#132D5E] border-[#2979FF] text-[#60A5FA]'
+                    : 'bg-slate-50 dark:bg-[#1C222D] border-slate-200 dark:border-[#1F2733] text-slate-600 dark:text-[#9CA3AF]'
+                }`}
+              >
+                <span>{l.flag}</span>
+                <span>{l.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Currency */}
       <div className="bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-[20px] p-5 space-y-3">
-        <h3 className="text-sm font-bold text-slate-900 dark:text-[#F3F4F6]">Moeda padrão</h3>
+        <h3 className="text-sm font-bold text-slate-900 dark:text-[#F3F4F6]">{t.settings.currency}</h3>
         <div className="grid grid-cols-3 gap-2">
           {CURRENCIES.map((c) => {
             const active = profile.currency === c.code;
@@ -116,10 +151,10 @@ export function SettingsView({
       <div className="bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-[20px] p-5 flex items-center justify-between gap-4">
         <div>
           <h3 className="text-sm font-bold text-slate-900 dark:text-[#F3F4F6]">
-            Tema da Interface
+            {t.settings.theme}
           </h3>
           <p className="text-xs text-slate-500 dark:text-[#9CA3AF]">
-            HoursLog Dark padrão ou Tema Claro
+            {t.settings.darkMode}
           </p>
         </div>
 
@@ -186,8 +221,12 @@ export function SettingsView({
           className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-[#3B181C] border border-[#F87171]/40 text-[#F87171] hover:bg-[#F87171] hover:text-[#0B0E13] text-xs font-bold transition-colors cursor-pointer"
         >
           <LogOut className="w-4 h-4" />
-          Sair da conta
+          {t.settings.logout}
         </button>
+
+        <p className="text-center text-[11px] text-slate-400 dark:text-[#9CA3AF]/60">
+          {t.settings.version}
+        </p>
       </div>
     </div>
   );

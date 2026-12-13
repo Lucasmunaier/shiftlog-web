@@ -48,6 +48,11 @@
           "description": "Preferred UI theme.",
           "enum": ["dark", "light"]
         },
+        "language": {
+          "type": "string",
+          "description": "Selected interface language.",
+          "enum": ["pt", "en", "es"]
+        },
         "activeClockJobId": {
           "type": "string",
           "description": "Active Job document ID during live Clock In, or empty string.",
@@ -95,7 +100,7 @@
     },
     "Job": {
       "title": "Job",
-      "description": "Workplace/restaurant profile with initials badge, hourly rate, break settings, and color.",
+      "description": "Workplace/restaurant profile with initials badge, hourly rate, Sunday premium rate, break settings, and color.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -120,6 +125,12 @@
         "hourlyRate": {
           "type": "number",
           "description": "Hourly pay rate."
+        },
+        "sundayRate": {
+          "type": "number",
+          "description": "Special Sunday hourly rate in Ireland (€/h) or 0 if base rate applies.",
+          "minimum": 0,
+          "maximum": 100000
         },
         "defaultBreakMinutes": {
           "type": "number",

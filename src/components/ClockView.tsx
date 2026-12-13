@@ -21,6 +21,8 @@ import {
   formatDurationHM,
   formatMoney,
   formatTimerHMS,
+  getJobRateForDate,
+  isSunday,
   toIsoDate,
 } from '../lib/dateUtils';
 
@@ -104,7 +106,8 @@ export function ClockView({
     const rawMinutes = Math.floor(elapsedMs / 60000);
     const unpaidBreak = activeJob?.unpaidBreak ?? true;
     const paidMinutes = unpaidBreak ? Math.max(0, rawMinutes - totalBreakMinutes) : rawMinutes;
-    const rate = activeJob?.hourlyRate ?? 0;
+    const shiftDateStr = toIsoDate(new Date(profile.activeClockStartMillis || nowMs));
+    const rate = getJobRateForDate(activeJob, shiftDateStr);
     const estimatedPay = Math.round((paidMinutes / 60) * rate * 100) / 100;
 
     return {
@@ -189,7 +192,7 @@ export function ClockView({
       const finalBreakMinutes = profile.activeClockBreakMinutes + ongoingBreakMin;
       const tipsNum = Math.max(0, Number(finishTips.replace(',', '.')) || 0);
       const unpaidBreak = activeJob?.unpaidBreak ?? true;
-      const rate = activeJob?.hourlyRate ?? 0;
+      const rate = getJobRateForDate(activeJob, dateStr);
 
       const metrics = computeShiftMetrics({
         date: dateStr,
@@ -296,6 +299,13 @@ export function ClockView({
               <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-[#9CA3AF]">
                 {formatMoney(activeJob.hourlyRate, currency)}/h
               </span>
+              {isSunday(toIsoDate(new Date(profile.activeClockStartMillis || nowMs))) &&
+                typeof activeJob.sundayRate === 'number' &&
+                activeJob.sundayRate > 0 && (
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-[#132D5E] text-[#60A5FA] border border-[#2979FF]/40">
+                    ⭐ Dom: {formatMoney(activeJob.sundayRate, currency)}/h
+                  </span>
+                )}
             </div>
           )}
         </div>

@@ -1,4 +1,4 @@
-import { CURRENCY_MAP, CurrencyCode } from '../types/shiftlog';
+import { CURRENCY_MAP, CurrencyCode, Job, LanguageCode } from '../types/shiftlog';
 
 export const MONTH_NAMES_LOWER_PT = [
   'janeiro',
@@ -15,8 +15,43 @@ export const MONTH_NAMES_LOWER_PT = [
   'dezembro',
 ];
 
+export const MONTH_NAMES_LOWER_EN = [
+  'january',
+  'february',
+  'march',
+  'april',
+  'may',
+  'june',
+  'july',
+  'august',
+  'september',
+  'october',
+  'november',
+  'december',
+];
+
+export const MONTH_NAMES_LOWER_ES = [
+  'enero',
+  'febrero',
+  'marzo',
+  'abril',
+  'mayo',
+  'junio',
+  'julio',
+  'agosto',
+  'septiembre',
+  'octubre',
+  'noviembre',
+  'diciembre',
+];
+
 export const WEEKDAY_ABBR_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+export const WEEKDAY_ABBR_PT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+export const WEEKDAY_ABBR_ES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+
 export const WEEKDAY_MON_FIRST_PT = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+export const WEEKDAY_MON_FIRST_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+export const WEEKDAY_MON_FIRST_ES = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 
 export function toIsoDate(date: Date): string {
   const y = date.getFullYear();
@@ -33,6 +68,31 @@ export function formatDateBR(isoDate: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate;
   const [y, m, d] = isoDate.split('-');
   return `${d}/${m}/${y}`;
+}
+
+export function isSunday(isoDate: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return false;
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  return dt.getDay() === 0;
+}
+
+export function getJobRateForDate(job: Job | null | undefined, isoDate: string): number {
+  if (!job) return 14.15;
+  if (isSunday(isoDate) && typeof job.sundayRate === 'number' && job.sundayRate > 0) {
+    return job.sundayRate;
+  }
+  return typeof job.hourlyRate === 'number' && job.hourlyRate >= 0 ? job.hourlyRate : 14.15;
+}
+
+export function formatDateWithWeekday(isoDate: string, lang: LanguageCode = 'pt'): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate;
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  const dayIndex = dt.getDay();
+  const abbrList = lang === 'en' ? WEEKDAY_ABBR_EN : lang === 'es' ? WEEKDAY_ABBR_ES : WEEKDAY_ABBR_PT;
+  const abbr = abbrList[dayIndex] || '';
+  return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y} (${abbr})`;
 }
 
 export function getJobInitials(name: string): string {
@@ -72,25 +132,21 @@ export function formatDecimalHours(totalMinutes: number): string {
   return (safe / 60).toFixed(2);
 }
 
-export function formatShiftDateWorkLog(isoDate: string): string {
+export function formatShiftDateWorkLog(isoDate: string, lang: LanguageCode = 'pt'): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate;
   const [y, m, d] = isoDate.split('-').map(Number);
   const dt = new Date(y, (m || 1) - 1, d || 1);
-  const weekday = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'][dt.getDay()];
-  const monthAbbr = [
-    'jan',
-    'fev',
-    'mar',
-    'abr',
-    'mai',
-    'jun',
-    'jul',
-    'ago',
-    'set',
-    'out',
-    'nov',
-    'dez',
-  ][(m || 1) - 1];
+  const weekdays = lang === 'en' ? WEEKDAY_ABBR_EN : lang === 'es' ? WEEKDAY_ABBR_ES : WEEKDAY_ABBR_PT;
+  const weekday = weekdays[dt.getDay()];
+  const monthsPt = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  const monthsEn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const monthsEs = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const monthAbbrList = lang === 'en' ? monthsEn : lang === 'es' ? monthsEs : monthsPt;
+  const monthAbbr = monthAbbrList[(m || 1) - 1];
+
+  if (lang === 'en') {
+    return `${weekday}, ${monthAbbr} ${d}`;
+  }
   return `${weekday}, ${d} ${monthAbbr}`;
 }
 
@@ -100,6 +156,46 @@ export function formatTimerHMS(totalSeconds: number): string {
   const m = Math.floor((safe % 3600) / 60);
   const s = safe % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export function getQuickDateRange(type: '14d' | '30d' | '7d' | 'this_month' | 'last_month'): {
+  startDate: string;
+  endDate: string;
+} {
+  const now = new Date();
+  const endDate = toIsoDate(now);
+
+  if (type === '14d') {
+    const start = new Date(now);
+    start.setDate(start.getDate() - 13);
+    return { startDate: toIsoDate(start), endDate };
+  }
+
+  if (type === '30d') {
+    const start = new Date(now);
+    start.setDate(start.getDate() - 29);
+    return { startDate: toIsoDate(start), endDate };
+  }
+
+  if (type === '7d') {
+    const start = new Date(now);
+    start.setDate(start.getDate() - 6);
+    return { startDate: toIsoDate(start), endDate };
+  }
+
+  if (type === 'this_month') {
+    const start = new Date(now.getFullYear(), now.getMonth(), 1);
+    const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    return { startDate: toIsoDate(start), endDate: toIsoDate(end) };
+  }
+
+  if (type === 'last_month') {
+    const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const end = new Date(now.getFullYear(), now.getMonth(), 0);
+    return { startDate: toIsoDate(start), endDate: toIsoDate(end) };
+  }
+
+  return { startDate: endDate, endDate };
 }
 
 export interface ShiftMetricsInput {

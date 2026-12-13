@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { CURRENCY_MAP, CurrencyCode, Shift } from '../types/shiftlog';
-import { formatDateBR, formatDurationHM, formatMoney } from './dateUtils';
+import { CURRENCY_MAP, CurrencyCode, LanguageCode, Shift } from '../types/shiftlog';
+import { formatDateWithWeekday, formatDurationHM, formatMoney } from './dateUtils';
 
 function escapeCsvCell(value: string | number): string {
   const str = String(value ?? '');
@@ -16,24 +16,36 @@ export interface ReportExportOptions {
   periodLabel: string;
   currency: CurrencyCode;
   filename: string;
+  lang?: LanguageCode;
 }
 
-export function exportShiftsToCSV(shifts: Shift[], options: ReportExportOptions): void {
+export function generateCSVContent(shifts: Shift[], options: ReportExportOptions): string {
   const sym = (CURRENCY_MAP[options.currency] ?? CURRENCY_MAP.EUR).symbol;
+  const lang = options.lang || 'pt';
   const totalPaidMin = shifts.reduce((acc, s) => acc + s.paidMinutes, 0);
   const totalBreakMin = shifts.reduce((acc, s) => acc + s.breakMinutes, 0);
   const totalBase = shifts.reduce((acc, s) => acc + s.basePay, 0);
   const totalTips = shifts.reduce((acc, s) => acc + s.tips, 0);
   const totalPay = shifts.reduce((acc, s) => acc + s.totalPay, 0);
 
+  const titleText =
+    lang === 'en'
+      ? 'ShiftLog — Shifts & Earnings Report'
+      : lang === 'es'
+      ? 'ShiftLog — Informe de Turnos y Ganancias'
+      : 'ShiftLog — Relatório de Turnos e Ganhos';
+
+  const workerLabel = lang === 'en' ? 'Worker' : lang === 'es' ? 'Trabajador' : 'Trabalhador';
+  const currencyLabel = lang === 'en' ? 'Currency' : lang === 'es' ? 'Moneda' : 'Moeda';
+
   const summaryHeader = [
-    ['ShiftLog — Relatório de Turnos', options.periodLabel],
-    ['Trabalhador', options.workerName || 'Não informado'],
-    ['Moeda', `${options.currency} (${sym})`],
+    [titleText, options.periodLabel],
+    [workerLabel, options.workerName || (lang === 'en' ? 'Not informed' : 'Não informado')],
+    [currencyLabel, `${options.currency} (${sym})`],
     [
-      'Resumo',
-      `${shifts.length} turnos`,
-      `Horas Pagas: ${formatDurationHM(totalPaidMin)}`,
+      lang === 'en' ? 'Summary' : 'Resumo',
+      `${shifts.length} ${lang === 'en' ? 'shifts' : 'turnos'}`,
+      `${lang === 'en' ? 'Paid Hours' : 'Horas Pagas'}: ${formatDurationHM(totalPaidMin)}`,
       `Base: ${formatMoney(totalBase, options.currency)}`,
       `Tips: ${formatMoney(totalTips, options.currency)}`,
       `Total: ${formatMoney(totalPay, options.currency)}`,
@@ -41,29 +53,62 @@ export function exportShiftsToCSV(shifts: Shift[], options: ReportExportOptions)
     [],
   ];
 
-  const headers = [
-    'Data',
-    'Local',
-    'Início',
-    'Fim',
-    'Pausa (min)',
-    'Pausa Descontada',
-    'Horas Pagas',
-    `Valor/h (${sym})`,
-    `Base (${sym})`,
-    `Tips (${sym})`,
-    `Total (${sym})`,
-    'Origem',
-    'Observações',
-  ];
+  const headers =
+    lang === 'en'
+      ? [
+          'Date (Weekday)',
+          'Workplace',
+          'Start',
+          'End',
+          'Break (min)',
+          'Unpaid Break',
+          'Paid Hours',
+          `Hourly Rate (${sym})`,
+          `Base Pay (${sym})`,
+          `Tips (${sym})`,
+          `Total Pay (${sym})`,
+          'Source',
+          'Notes',
+        ]
+      : lang === 'es'
+      ? [
+          'Fecha (Día)',
+          'Local',
+          'Inicio',
+          'Fin',
+          'Pausa (min)',
+          'Descontar Pausa',
+          'Horas Pagadas',
+          `Tarifa/h (${sym})`,
+          `Base (${sym})`,
+          `Propinas (${sym})`,
+          `Total (${sym})`,
+          'Origen',
+          'Notas',
+        ]
+      : [
+          'Data (Dia da Semana)',
+          'Local',
+          'Início',
+          'Fim',
+          'Pausa (min)',
+          'Pausa Descontada',
+          'Horas Pagas',
+          `Valor/h (${sym})`,
+          `Base (${sym})`,
+          `Tips (${sym})`,
+          `Total (${sym})`,
+          'Origem',
+          'Observações',
+        ];
 
   const rows = shifts.map((s) => [
-    formatDateBR(s.date),
+    formatDateWithWeekday(s.date, lang),
     s.jobName,
     s.startTime,
     s.endTime,
     s.breakMinutes,
-    s.unpaidBreak ? 'Sim' : 'Não',
+    s.unpaidBreak ? (lang === 'en' ? 'Yes' : 'Sim') : (lang === 'en' ? 'No' : 'Não'),
     formatDurationHM(s.paidMinutes),
     `${sym}${s.hourlyRate.toFixed(2).replace('.', ',')}`,
     `${sym}${s.basePay.toFixed(2).replace('.', ',')}`,
@@ -75,7 +120,7 @@ export function exportShiftsToCSV(shifts: Shift[], options: ReportExportOptions)
 
   const totalRow = [
     'TOTAL',
-    `${shifts.length} turnos`,
+    `${shifts.length} ${lang === 'en' ? 'shifts' : 'turnos'}`,
     '',
     '',
     totalBreakMin,
@@ -89,26 +134,32 @@ export function exportShiftsToCSV(shifts: Shift[], options: ReportExportOptions)
     '',
   ];
 
-  const csvContent =
+  return (
     '\uFEFF' +
     [...summaryHeader, headers, ...rows, totalRow]
       .map((row) => row.map(escapeCsvCell).join(';'))
-      .join('\r\n');
+      .join('\r\n')
+  );
+}
 
+export function exportShiftsToCSV(shifts: Shift[], options: ReportExportOptions): void {
+  const csvContent = generateCSVContent(shifts, options);
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.setAttribute('download', options.filename.endsWith('.csv') ? options.filename : `${options.filename}.csv`);
+  const fileName = options.filename.endsWith('.csv') ? options.filename : `${options.filename}.csv`;
+  link.setAttribute('download', fileName);
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
 
-export function exportShiftsToPDF(shifts: Shift[], options: ReportExportOptions): void {
+export function generatePDFDocument(shifts: Shift[], options: ReportExportOptions): jsPDF {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
+  const lang = options.lang || 'pt';
 
   // Header Band
   doc.setFillColor(11, 14, 19);
@@ -122,8 +173,9 @@ export function exportShiftsToPDF(shifts: Shift[], options: ReportExportOptions)
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
   doc.setTextColor(156, 163, 175);
-  doc.text(`Trabalhador: ${options.workerName || 'Não informado'}`, 14, 19.5);
-  doc.text(`${options.periodLabel} · Moeda: ${options.currency}`, pageWidth - 14, 19.5, {
+  const workerText = lang === 'en' ? 'Worker' : 'Trabalhador';
+  doc.text(`${workerText}: ${options.workerName || (lang === 'en' ? 'Not informed' : 'Não informado')}`, 14, 19.5);
+  doc.text(`${options.periodLabel} · ${options.currency}`, pageWidth - 14, 19.5, {
     align: 'right',
   });
 
@@ -135,19 +187,14 @@ export function exportShiftsToPDF(shifts: Shift[], options: ReportExportOptions)
   const realAvgHourly = totalPaidMin > 0 ? totalPay / (totalPaidMin / 60) : 0;
 
   // Executive Summary Box
+  const summaryHeaders =
+    lang === 'en'
+      ? ['Total Pay', 'Base Pay', 'Tips', 'Paid Hours', 'Breaks', 'Shifts', 'Real Avg/h']
+      : ['Total Recebido', 'Salário Base', 'Tips (Gorjetas)', 'Horas Pagas', 'Pausas', 'Turnos', 'Média Real/h'];
+
   autoTable(doc, {
     startY: 34,
-    head: [
-      [
-        'Total Recebido',
-        'Salário Base',
-        'Tips (Gorjetas)',
-        'Horas Pagas',
-        'Pausas',
-        'Turnos',
-        'Média Real/h',
-      ],
-    ],
+    head: [summaryHeaders],
     body: [
       [
         formatMoney(totalPay, options.currency),
@@ -195,11 +242,18 @@ export function exportShiftsToPDF(shifts: Shift[], options: ReportExportOptions)
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
   doc.setTextColor(15, 23, 42);
-  doc.text('Resumo por Local de Trabalho', 14, afterSummaryY + 8);
+  const workplaceTitle =
+    lang === 'en' ? 'Summary by Workplace' : lang === 'es' ? 'Resumen por Local' : 'Resumo por Local de Trabalho';
+  doc.text(workplaceTitle, 14, afterSummaryY + 8);
+
+  const jobHead =
+    lang === 'en'
+      ? [['Workplace', 'Shifts', 'Paid Hours', 'Base', 'Tips', 'Total']]
+      : [['Local', 'Turnos', 'Horas Pagas', 'Base', 'Tips', 'Total']];
 
   autoTable(doc, {
     startY: afterSummaryY + 11,
-    head: [['Local', 'Turnos', 'Horas Pagas', 'Base', 'Tips', 'Total']],
+    head: jobHead,
     body: Array.from(byJob.entries()).map(([jobName, st]) => [
       jobName,
       String(st.count),
@@ -227,13 +281,20 @@ export function exportShiftsToPDF(shifts: Shift[], options: ReportExportOptions)
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
-  doc.text('Detalhamento de Turnos', 14, afterJobsY + 8);
+  const detailTitle =
+    lang === 'en' ? 'Detailed Shift Log' : lang === 'es' ? 'Detalle de Turnos' : 'Detalhamento de Turnos';
+  doc.text(detailTitle, 14, afterJobsY + 8);
+
+  const shiftsHead =
+    lang === 'en'
+      ? [['Date', 'Workplace', 'Hours', 'Break', 'Paid', 'Base', 'Tips', 'Total']]
+      : [['Data', 'Local', 'Horário', 'Pausa', 'Pagas', 'Base', 'Tips', 'Total']];
 
   autoTable(doc, {
     startY: afterJobsY + 11,
-    head: [['Data', 'Local', 'Horário', 'Pausa', 'Pagas', 'Base', 'Tips', 'Total']],
+    head: shiftsHead,
     body: shifts.map((s) => [
-      formatDateBR(s.date),
+      formatDateWithWeekday(s.date, lang),
       s.jobName,
       `${s.startTime} - ${s.endTime}`,
       `${s.breakMinutes}m`,
@@ -274,5 +335,45 @@ export function exportShiftsToPDF(shifts: Shift[], options: ReportExportOptions)
     );
   }
 
-  doc.save(options.filename.endsWith('.pdf') ? options.filename : `${options.filename}.pdf`);
+  return doc;
+}
+
+export function exportShiftsToPDF(shifts: Shift[], options: ReportExportOptions): void {
+  const doc = generatePDFDocument(shifts, options);
+  const fileName = options.filename.endsWith('.pdf') ? options.filename : `${options.filename}.pdf`;
+  doc.save(fileName);
+}
+
+export async function shareOrDownloadFile(
+  blob: Blob,
+  fileName: string,
+  title: string
+): Promise<boolean> {
+  const file = new File([blob], fileName, { type: blob.type });
+
+  if (typeof navigator !== 'undefined' && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({
+        files: [file],
+        title,
+        text: `Relatório de Turnos - ${title}`,
+      });
+      return true;
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        return false;
+      }
+    }
+  }
+
+  // Fallback to direct download
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', fileName);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+  return true;
 }
