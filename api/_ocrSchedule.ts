@@ -116,7 +116,7 @@ Regras obrigatórias de extração:
   const ai = getGeminiClient();
 
   let response;
-  const modelsToTry = ['gemini-4-hydrogen', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+  const modelsToTry = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
   for (let i = 0; i < modelsToTry.length; i++) {
     const modelName = modelsToTry[i];
     try {
@@ -208,7 +208,11 @@ Regras obrigatórias de extração:
     throw new OcrValidationError('O serviço de OCR retornou uma resposta vazia.', 502);
   }
 
-  const parsed = JSON.parse(rawText);
+  let cleanJson = rawText;
+  if (cleanJson.startsWith('```')) {
+    cleanJson = cleanJson.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  }
+  const parsed = JSON.parse(cleanJson);
 
   const normalizedShifts = Array.isArray(parsed.shifts)
     ? parsed.shifts.map((item: Record<string, unknown>) => {

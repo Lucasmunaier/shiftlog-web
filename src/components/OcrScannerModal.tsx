@@ -43,6 +43,9 @@ interface OcrScannerModalProps {
 
 async function compressImageIfNeeded(file: File): Promise<{ dataUrl: string; mimeType: string }> {
   if (file.type === 'application/pdf') {
+    if (file.size > 8 * 1024 * 1024) {
+      throw new Error('O arquivo PDF excede o limite de 8MB. Envie um arquivo menor ou uma foto.');
+    }
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result));
@@ -57,7 +60,7 @@ async function compressImageIfNeeded(file: File): Promise<{ dataUrl: string; mim
     const objectUrl = URL.createObjectURL(file);
     img.onload = () => {
       URL.revokeObjectURL(objectUrl);
-      const maxDim = 2000;
+      const maxDim = 1500;
       let { width, height } = img;
       if (width > maxDim || height > maxDim) {
         const scale = maxDim / Math.max(width, height);
@@ -72,8 +75,17 @@ async function compressImageIfNeeded(file: File): Promise<{ dataUrl: string; mim
         reject(new Error('Falha ao processar imagem no navegador.'));
         return;
       }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, 0, 0, width, height);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+
+      let quality = 0.78;
+      let dataUrl = canvas.toDataURL('image/jpeg', quality);
+      // If base64 payload is still above 1.2MB, step down quality slightly
+      if (dataUrl.length > 1.2 * 1024 * 1024) {
+        quality = 0.65;
+        dataUrl = canvas.toDataURL('image/jpeg', quality);
+      }
       resolve({ dataUrl, mimeType: 'image/jpeg' });
     };
     img.onerror = () => {
@@ -191,9 +203,39 @@ export function OcrScannerModal({
         }),
       });
 
-      const payload = (await res.json()) as ScanRosterResponse & { error?: string };
+      const rawText = await res.text();
+      let payload: (ScanRosterResponse & { error?: string }) | null = null;
+      try {
+        payload = rawText ? (JSON.parse(rawText) as ScanRosterResponse & { error?: string }) : null;
+      } catch {
+        // Not valid JSON
+      }
+
       if (!res.ok) {
-        throw new Error(payload.error || `Erro ${res.status} ao analisar escala.`);
+        if (payload?.error) {
+          throw new Error(payload.error);
+        }
+        if (res.status === 413) {
+          throw new Error(
+            'A foto da escala é muito pesada para o servidor. Tente tirar uma foto mais aproximada da sua seção.'
+          );
+        }
+        if (res.status === 504 || res.status === 408) {
+          throw new Error(
+            'Tempo limite excedido ao analisar a escala. Tente novamente em alguns instantes.'
+          );
+        }
+        if (res.status === 503) {
+          throw new Error(
+            'O serviço de IA está com alta demanda momentânea. Tente novamente em instantes.'
+          );
+        }
+        const snippet = rawText ? rawText.slice(0, 150) : '';
+        throw new Error(`Erro ${res.status} no servidor: ${snippet || 'Falha ao processar escala.'}`);
+      }
+
+      if (!payload) {
+        throw new Error('O servidor retornou uma resposta vazia ou inválida. Tente novamente.');
       }
 
       if (payload.detectedLocation) {

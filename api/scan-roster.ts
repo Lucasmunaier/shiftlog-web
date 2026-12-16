@@ -1,6 +1,15 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import { OcrRequestPayload, OcrValidationError, processScheduleOcr } from './_ocrSchedule';
 
+export const config = {
+  maxDuration: 60,
+  api: {
+    bodyParser: {
+      sizeLimit: '10mb',
+    },
+  },
+};
+
 interface VercelRequest extends IncomingMessage {
   body?: unknown;
 }
