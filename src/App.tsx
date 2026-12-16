@@ -6,8 +6,6 @@ import {
   ChevronDown,
   Clock,
   FileBarChart2,
-  LogOut,
-  MoreVertical,
   Plus,
   ScanText,
   Settings,
@@ -77,7 +75,6 @@ function ShiftLogApp() {
   const [runtimeError, setRuntimeError] = useState<Error | null>(null);
 
   const [jobMenuOpen, setJobMenuOpen] = useState(false);
-  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [openCreateJobSignal, setOpenCreateJobSignal] = useState(0);
 
   const [shiftModalOpen, setShiftModalOpen] = useState(false);
@@ -87,7 +84,6 @@ function ShiftLogApp() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const jobMenuRef = useRef<HTMLDivElement | null>(null);
-  const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
   if (runtimeError) {
     throw runtimeError;
@@ -102,9 +98,6 @@ function ShiftLogApp() {
     const handleOutside = (e: MouseEvent) => {
       if (jobMenuRef.current && !jobMenuRef.current.contains(e.target as Node)) {
         setJobMenuOpen(false);
-      }
-      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
-        setMoreMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -210,7 +203,6 @@ function ShiftLogApp() {
   };
 
   const handleSignOut = async () => {
-    setMoreMenuOpen(false);
     await signOut(auth);
   };
 
@@ -300,26 +292,6 @@ function ShiftLogApp() {
     return count;
   };
 
-  const handleQuickExportPdf = () => {
-    setMoreMenuOpen(false);
-    const monthKey = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
-    const monthShifts = filteredShifts.filter((s) => s.date.startsWith(monthKey));
-    const periodLabel = `${MONTH_NAMES_LOWER_PT[currentMonth]} de ${currentYear}`;
-    const currentLanguage: LanguageCode =
-      userProfile?.language ||
-      (typeof window !== 'undefined'
-        ? (localStorage.getItem('shiftlog_lang') as LanguageCode)
-        : 'pt') ||
-      'pt';
-    exportShiftsToPDF(monthShifts, {
-      workerName: userProfile?.workerName || user?.displayName || 'Trabalhador',
-      periodLabel,
-      currency: userProfile?.currency ?? 'EUR',
-      filename: `shiftlog-${monthKey}.pdf`,
-      lang: currentLanguage,
-    });
-    showToast('PDF exportado.');
-  };
 
   if (!authReady || (user && !userProfile)) {
     return (
@@ -370,7 +342,7 @@ function ShiftLogApp() {
     { key: 'settings', label: t.tabs.settings, icon: Settings },
   ];
 
-  const badgeInitials = activeFilterJob?.initials ?? 'TD';
+  const badgeInitials = activeFilterJob?.initials ?? (currentLanguage === 'en' ? 'ALL' : 'TD');
   const badgeColor = activeFilterJob?.color ?? '#2979FF';
   const badgeTitle = activeFilterJob?.name ?? t.topBar.allJobs;
 
@@ -454,7 +426,7 @@ function ShiftLogApp() {
                   }`}
                 >
                   <span className="w-6 h-6 rounded-full bg-[#2979FF] text-white text-[10px] font-bold flex items-center justify-center">
-                    TD
+                    {currentLanguage === 'en' ? 'ALL' : 'TD'}
                   </span>
                   <span>{t.topBar.allJobs}</span>
                 </button>
@@ -501,7 +473,7 @@ function ShiftLogApp() {
             )}
           </div>
 
-          {/* Right: OCR Scanner Icon + PWA Install + ⋮ Menu */}
+          {/* Right: PWA Install + OCR Scanner */}
           <div className="flex items-center gap-1.5 shrink-0">
             <div className="sm:hidden">
               <PWAInstallButton compact />
@@ -517,60 +489,6 @@ function ShiftLogApp() {
               <ScanText className="w-4 h-4" />
               <span className="hidden xs:inline">OCR</span>
             </button>
-
-            <div className="relative" ref={moreMenuRef}>
-              <button
-                type="button"
-                onClick={() => setMoreMenuOpen((o) => !o)}
-                aria-label="Mais opções"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-[#9CA3AF] hover:bg-slate-100 dark:hover:bg-[#141922] cursor-pointer"
-              >
-                <MoreVertical className="w-5 h-5" />
-              </button>
-
-              {moreMenuOpen && (
-                <div className="absolute right-0 mt-1.5 w-60 rounded-2xl bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] shadow-2xl p-2 z-50 space-y-1">
-                  <div className="px-3 py-2 border-b border-slate-100 dark:border-[#1F2733]">
-                    <p className="text-[10px] uppercase tracking-wider text-slate-400 dark:text-[#9CA3AF]">
-                      {t.topBar.rosterName}
-                    </p>
-                    <p className="text-xs font-bold text-[#60A5FA] truncate mt-0.5">
-                      {profile.workerName || 'Não configurado'}
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleQuickExportPdf}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-[#F3F4F6] hover:bg-slate-100 dark:hover:bg-[#1C222D] cursor-pointer"
-                  >
-                    <FileBarChart2 className="w-4 h-4 text-[#34D399]" />
-                    {t.topBar.exportPdf}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      setActiveTab('settings');
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-[#F3F4F6] hover:bg-slate-100 dark:hover:bg-[#1C222D] cursor-pointer"
-                  >
-                    <Settings className="w-4 h-4 text-[#9CA3AF]" />
-                    {t.tabs.settings}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleSignOut}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-[#F87171] hover:bg-[#3B181C] cursor-pointer"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    {t.topBar.logout}
-                  </button>
-                </div>
-              )}
-            </div>
           </div>
         </header>
 
@@ -579,7 +497,13 @@ function ShiftLogApp() {
           {!isOnline && (
             <div className="mb-4 px-4 py-2.5 rounded-xl bg-[#3B2A0C] border border-[#FBBF24]/40 text-xs text-[#FBBF24] flex items-center gap-2">
               <WifiOff className="w-4 h-4 shrink-0" />
-              <span>Modo offline — turnos salvos localmente serão sincronizados ao reconectar.</span>
+              <span>
+                {currentLanguage === 'en'
+                  ? 'Offline mode — shifts saved locally will sync when reconnected.'
+                  : currentLanguage === 'es'
+                  ? 'Modo sin conexión — los turnos guardados localmente se sincronizarán al reconectar.'
+                  : 'Modo offline — turnos salvos localmente serão sincronizados ao reconectar.'}
+              </span>
             </div>
           )}
 
@@ -594,7 +518,9 @@ function ShiftLogApp() {
 
           {isDataLoading && shifts.length === 0 ? (
             <div className="py-12 text-center text-xs text-slate-500 dark:text-[#9CA3AF]">
-              Sincronizando turnos...
+              {currentLanguage === 'en'
+                ? 'Syncing shifts...'
+                : 'Sincronizando turnos...'}
             </div>
           ) : (
             <>
@@ -626,6 +552,7 @@ function ShiftLogApp() {
                   jobs={jobs}
                   shifts={filteredShifts}
                   currency={currency}
+                  lang={currentLanguage}
                   onUpdateClockState={async (state) => {
                     await updateActiveClockState(uid!, state);
                   }}
@@ -648,6 +575,7 @@ function ShiftLogApp() {
                   jobs={jobs}
                   shifts={shifts}
                   currency={currency}
+                  lang={currentLanguage}
                   openCreateSignal={openCreateJobSignal}
                   onCreateJob={async (input) => {
                     const id = await createJob(uid!, input);
@@ -729,6 +657,7 @@ function ShiftLogApp() {
         editingShift={editingShift}
         jobs={jobs}
         currency={currency}
+        lang={currentLanguage}
         onClose={() => {
           setShiftModalOpen(false);
           setEditingShift(null);
@@ -745,6 +674,7 @@ function ShiftLogApp() {
         defaultJobId={selectedJobFilter !== 'all' ? selectedJobFilter : jobs[0]?.id}
         referenceMonth={monthKey}
         currency={currency}
+        lang={currentLanguage}
         onClose={() => setOcrModalOpen(false)}
         onImportShifts={handleImportOcrShifts}
       />

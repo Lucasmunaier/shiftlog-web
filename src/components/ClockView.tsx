@@ -11,6 +11,7 @@ import {
   CurrencyCode,
   JOB_COLORS,
   Job,
+  LanguageCode,
   Shift,
   ShiftInput,
   UserProfile,
@@ -25,12 +26,14 @@ import {
   isSunday,
   toIsoDate,
 } from '../lib/dateUtils';
+import { getTranslations } from '../lib/i18n';
 
 interface ClockViewProps {
   profile: UserProfile;
   jobs: Job[];
   shifts: Shift[];
   currency: CurrencyCode;
+  lang?: LanguageCode;
   onUpdateClockState: (state: {
     activeClockJobId: string;
     activeClockStartMillis: number;
@@ -50,12 +53,15 @@ export function ClockView({
   jobs,
   shifts,
   currency,
+  lang = 'pt',
   onUpdateClockState,
   onSaveShift,
   onDeleteShift,
   onOpenOcr,
   onEditShift,
 }: ClockViewProps) {
+  const t = getTranslations(lang);
+
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [selectedIdleJobId, setSelectedIdleJobId] = useState<string>(jobs[0]?.id ?? '');
   const [isUpdating, setIsUpdating] = useState(false);
@@ -278,10 +284,10 @@ export function ClockView({
               }`}
             >
               {isOnBreak
-                ? 'Em pausa de lanche'
+                ? t.clock.onBreak
                 : isActive
-                ? 'Turno em andamento'
-                : 'Ponto pronto'}
+                ? t.clock.activeShift
+                : t.clock.readyToClockIn}
             </span>
           </div>
 
@@ -303,7 +309,7 @@ export function ClockView({
                 typeof activeJob.sundayRate === 'number' &&
                 activeJob.sundayRate > 0 && (
                   <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-[#132D5E] text-[#60A5FA] border border-[#2979FF]/40">
-                    ⭐ Dom: {formatMoney(activeJob.sundayRate, currency)}/h
+                    {t.clock.sundayBadge}{formatMoney(activeJob.sundayRate, currency)}/h
                   </span>
                 )}
             </div>
@@ -319,11 +325,11 @@ export function ClockView({
           <div className="flex items-center justify-center gap-4 text-xs font-mono tabular-nums">
             <span className="inline-flex items-center gap-1.5 text-[#FBBF24]">
               <Coffee className="w-3.5 h-3.5" />
-              Pausa: {liveStats.totalBreakMinutes}m
+              {t.clock.breakLabel}{liveStats.totalBreakMinutes}m
             </span>
             <span className="text-slate-300 dark:text-[#1F2733]">|</span>
             <span className="text-[#34D399] font-semibold">
-              Estimado: {formatMoney(liveStats.estimatedPay, currency)}
+              {t.clock.estimatedLabel}{formatMoney(liveStats.estimatedPay, currency)}
             </span>
           </div>
         </div>
@@ -332,7 +338,7 @@ export function ClockView({
         {!isActive && jobs.length > 0 && (
           <div>
             <label className="block text-xs font-medium text-slate-500 dark:text-[#9CA3AF] mb-1.5">
-              Selecionar Local de Trabalho
+              {t.clock.selectJob}
             </label>
             <select
               value={selectedIdleJobId}
@@ -357,7 +363,7 @@ export function ClockView({
             className="w-full min-h-[50px] flex items-center justify-center gap-2 rounded-xl bg-[#2979FF] hover:bg-[#1E66E5] text-white text-sm font-bold transition-colors disabled:opacity-60 cursor-pointer"
           >
             <Play className="w-4 h-4 fill-current" />
-            Iniciar Turno (Clock In)
+            {t.clock.clockInBtn}
           </button>
         ) : (
           <div className="space-y-3">
@@ -373,7 +379,7 @@ export function ClockView({
                 }`}
               >
                 <Coffee className="w-4 h-4" />
-                {isOnBreak ? 'Retomar Turno' : 'Pausa'}
+                {isOnBreak ? t.clock.resumeBtn : t.clock.pauseBtn}
               </button>
 
               <button
@@ -387,7 +393,7 @@ export function ClockView({
                 className="min-h-[48px] flex items-center justify-center gap-2 rounded-xl bg-[#3B181C] border border-[#F87171]/40 text-[#F87171] hover:bg-[#F87171] hover:text-[#0B0E13] text-sm font-bold transition-colors cursor-pointer"
               >
                 <Square className="w-4 h-4 fill-current" />
-                Encerrar
+                {t.clock.endBtn}
               </button>
             </div>
 
@@ -398,7 +404,7 @@ export function ClockView({
                   onClick={() => setConfirmDiscard(true)}
                   className="text-[11px] text-slate-400 dark:text-[#9CA3AF] hover:text-[#F87171] cursor-pointer"
                 >
-                  Cancelar ponto sem salvar
+                  {t.clock.cancelWithoutSaving}
                 </button>
               ) : (
                 <div className="flex items-center gap-2 text-xs">
@@ -408,14 +414,14 @@ export function ClockView({
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F87171] text-[#0B0E13] font-semibold cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    Confirmar descarte
+                    {t.clock.confirmDiscard}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDiscard(false)}
                     className="px-2 py-1 text-slate-400 cursor-pointer"
                   >
-                    Manter
+                    {t.clock.keepShift}
                   </button>
                 </div>
               )}
@@ -432,12 +438,12 @@ export function ClockView({
           </div>
           <div>
             <h3 className="text-sm font-bold text-slate-900 dark:text-[#F3F4F6]">
-              Ler Escala do Restaurante (OCR)
+              {t.clock.ocrCardTitle}
             </h3>
             <p className="text-xs text-slate-500 dark:text-[#9CA3AF] mt-0.5">
-              Buscando turnos para:{' '}
+              {t.clock.ocrCardSubtitle}
               <strong className="text-[#60A5FA]">
-                {profile.workerName || 'Nome não configurado'}
+                {profile.workerName || t.clock.nameNotConfigured}
               </strong>
             </p>
           </div>
@@ -447,18 +453,18 @@ export function ClockView({
           onClick={onOpenOcr}
           className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#2979FF] hover:bg-[#1E66E5] text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
         >
-          Enviar foto da escala
+          {t.clock.ocrUploadBtn}
         </button>
       </div>
 
       {/* 3 Recent Shifts */}
       <div className="bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-[20px] p-5 space-y-3">
         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-[#9CA3AF]">
-          Últimos 3 turnos registrados
+          {t.clock.recentShiftsTitle}
         </h3>
         {recentShifts.length === 0 ? (
           <p className="text-xs text-slate-500 dark:text-[#9CA3AF] py-3">
-            Nenhum turno registrado ainda. Inicie o ponto ou envie a foto da escala.
+            {t.clock.noRecentShifts}
           </p>
         ) : (
           <div className="space-y-2">
@@ -511,8 +517,8 @@ export function ClockView({
                     e.stopPropagation();
                     void onDeleteShift(s.id);
                   }}
-                  title="Excluir turno"
-                  aria-label="Excluir turno"
+                  title={t.clock.deleteShiftTitle}
+                  aria-label={t.clock.deleteShiftTitle}
                   className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-[#F87171] hover:bg-[#3B181C] transition-colors shrink-0 cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -533,7 +539,7 @@ export function ClockView({
           <div className="w-full max-w-md bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-t-[24px] sm:rounded-[20px] p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900 dark:text-[#F3F4F6]">
-                Encerrar Turno
+                {t.clock.finishDialogTitle}
               </h3>
               <button
                 type="button"
@@ -561,7 +567,7 @@ export function ClockView({
 
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-[#9CA3AF] mb-1.5">
-                Tips (Gorjetas recebidas)
+                {t.clock.finishDialogTips}
               </label>
               <input
                 type="number"
@@ -590,13 +596,13 @@ export function ClockView({
 
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-[#9CA3AF] mb-1.5">
-                Observações (opcional)
+                {t.clock.finishDialogNotes}
               </label>
               <input
                 type="text"
                 value={finishNotes}
                 onChange={(e) => setFinishNotes(e.target.value)}
-                placeholder="Ex: Movimento intenso, fechamento..."
+                placeholder={t.clock.finishDialogPlaceholder}
                 className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13] text-slate-900 dark:text-[#F3F4F6]"
               />
             </div>
@@ -607,7 +613,7 @@ export function ClockView({
                 onClick={() => setShowFinishDialog(false)}
                 className="min-h-[42px] px-4 py-2 text-xs font-semibold text-slate-500 dark:text-[#9CA3AF] cursor-pointer"
               >
-                Voltar
+                {t.clock.finishDialogCancel}
               </button>
               <button
                 type="button"
@@ -615,7 +621,7 @@ export function ClockView({
                 onClick={handleConfirmFinish}
                 className="min-h-[42px] px-5 py-2 rounded-xl bg-[#2979FF] hover:bg-[#1E66E5] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
               >
-                {isUpdating ? 'Salvando...' : 'Salvar Turno'}
+                {isUpdating ? 'Salvando...' : t.clock.finishDialogSave}
               </button>
             </div>
           </div>

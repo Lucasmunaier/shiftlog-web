@@ -260,11 +260,13 @@ export interface DayListRow {
 export function getDescendingMonthDays(
   year: number,
   monthIndex: number,
-  maxShiftDayInMonth?: number
+  maxShiftDayInMonth?: number,
+  lang: LanguageCode = 'pt'
 ): DayListRow[] {
   const now = new Date();
   const todayIso = getTodayIso();
   const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+  const abbrList = lang === 'en' ? WEEKDAY_ABBR_EN : lang === 'es' ? WEEKDAY_ABBR_ES : WEEKDAY_ABBR_PT;
 
   let topDay = daysInMonth;
   if (year === now.getFullYear() && monthIndex === now.getMonth()) {
@@ -282,7 +284,7 @@ export function getDescendingMonthDays(
     rows.push({
       isoDate: iso,
       dayNumberStr: String(day).padStart(2, '0'),
-      weekdayAbbr: WEEKDAY_ABBR_EN[dow] ?? '',
+      weekdayAbbr: abbrList[dow] ?? '',
       dayOfWeek: dow,
       isToday: iso === todayIso,
     });

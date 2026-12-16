@@ -15,6 +15,7 @@ import {
   CurrencyCode,
   JOB_COLORS,
   Job,
+  LanguageCode,
   OcrScannedShift,
   ScanRosterResponse,
   Shift,
@@ -28,6 +29,7 @@ import {
   getJobRateForDate,
   isSunday,
 } from '../lib/dateUtils';
+import { getTranslations } from '../lib/i18n';
 
 interface OcrScannerModalProps {
   isOpen: boolean;
@@ -37,6 +39,7 @@ interface OcrScannerModalProps {
   defaultJobId?: string;
   referenceMonth: string;
   currency: CurrencyCode;
+  lang?: LanguageCode;
   onClose: () => void;
   onImportShifts: (inputs: ShiftInput[]) => Promise<number>;
 }
@@ -104,9 +107,11 @@ export function OcrScannerModal({
   defaultJobId,
   referenceMonth,
   currency,
+  lang = 'pt',
   onClose,
   onImportShifts,
 }: OcrScannerModalProps) {
+  const t = getTranslations(lang);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedJobId, setSelectedJobId] = useState<string>(defaultJobId || jobs[0]?.id || '');
   const [customJobName, setCustomJobName] = useState<string>('Coqbull');
@@ -354,11 +359,11 @@ export function OcrScannerModal({
                 id="ocr-modal-title"
                 className="text-base font-bold text-slate-900 dark:text-[#F3F4F6] truncate"
               >
-                Ler Escala do Restaurante (OCR)
+                {t.ocr.modalTitle}
               </h2>
               <p className="text-xs text-slate-500 dark:text-[#9CA3AF] truncate">
-                Buscando turnos para:{' '}
-                <strong className="text-[#60A5FA]">{workerName || 'Todos (sem filtro)'}</strong>
+                {t.ocr.searchingFor}{' '}
+                <strong className="text-[#60A5FA]">{workerName || t.ocr.allWorkers}</strong>
               </p>
             </div>
           </div>
@@ -366,7 +371,7 @@ export function OcrScannerModal({
             type="button"
             onClick={onClose}
             className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 dark:text-[#9CA3AF] hover:bg-slate-100 dark:hover:bg-[#1C222D] cursor-pointer"
-            aria-label="Fechar"
+            aria-label={t.ocr.close}
           >
             <X className="w-5 h-5" />
           </button>
@@ -378,7 +383,7 @@ export function OcrScannerModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-[#9CA3AF] mb-1.5">
-                Local de Trabalho para aplicar tarifa e pausa
+                {t.ocr.workplaceSelect}
               </label>
               <select
                 value={selectedJobId}
@@ -390,13 +395,13 @@ export function OcrScannerModal({
                     {j.name} ({formatMoney(j.hourlyRate, currency)}/h · {j.defaultBreakMinutes}m)
                   </option>
                 ))}
-                <option value="">Informar manualmente...</option>
+                <option value="">{t.ocr.manualOption}</option>
               </select>
             </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-[#9CA3AF] mb-1.5">
-                Mês de Referência (caso não conste na folha)
+                {t.ocr.refMonthLabel}
               </label>
               <div className="relative">
                 <Calendar className="w-4 h-4 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -414,7 +419,7 @@ export function OcrScannerModal({
             <div className="grid grid-cols-3 gap-2.5 p-3.5 rounded-2xl bg-slate-100 dark:bg-[#1C222D] border border-slate-200 dark:border-[#1F2733]">
               <div className="col-span-3 sm:col-span-1">
                 <label className="block text-[11px] text-slate-500 dark:text-[#9CA3AF] mb-1">
-                  Nome do local
+                  {t.ocr.customName}
                 </label>
                 <input
                   type="text"
@@ -425,7 +430,7 @@ export function OcrScannerModal({
               </div>
               <div>
                 <label className="block text-[11px] text-slate-500 dark:text-[#9CA3AF] mb-1">
-                  Valor/hora
+                  {t.ocr.customRate}
                 </label>
                 <input
                   type="number"
@@ -437,7 +442,7 @@ export function OcrScannerModal({
               </div>
               <div>
                 <label className="block text-[11px] text-slate-500 dark:text-[#9CA3AF] mb-1">
-                  Pausa (min)
+                  {t.ocr.customBreak}
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -450,7 +455,7 @@ export function OcrScannerModal({
                     type="checkbox"
                     checked={customUnpaidBreak}
                     onChange={(e) => setCustomUnpaidBreak(e.target.checked)}
-                    title="Descontar pausa"
+                    title={t.ocr.customUnpaid}
                     className="accent-[#2979FF] w-4 h-4 shrink-0"
                   />
                 </div>
@@ -481,10 +486,18 @@ export function OcrScannerModal({
               <>
                 <Loader2 className="w-7 h-7 text-[#60A5FA] animate-spin" />
                 <span className="text-sm font-semibold text-[#F3F4F6]">
-                  Lendo escala com Gemini Vision...
+                  {t.ocr.readingAi}
                 </span>
                 <span className="text-xs text-[#9CA3AF]">
-                  Filtrando turnos de {workerName || 'todos os colaboradores'}
+                  {t.ocr.filteringFor.replace(
+                    '{name}',
+                    workerName ||
+                      (lang === 'en'
+                        ? 'all workers'
+                        : lang === 'es'
+                        ? 'todos los trabajadores'
+                        : 'todos os colaboradores')
+                  )}
                 </span>
               </>
             ) : (
@@ -493,10 +506,10 @@ export function OcrScannerModal({
                   <Upload className="w-5 h-5" />
                 </div>
                 <span className="text-sm font-semibold text-slate-900 dark:text-[#F3F4F6]">
-                  {scannedShifts.length > 0 ? 'Enviar outra foto da escala' : 'Enviar foto ou PDF da escala'}
+                  {scannedShifts.length > 0 ? t.ocr.uploadAgain : t.ocr.uploadIdle}
                 </span>
                 <span className="text-xs text-slate-500 dark:text-[#9CA3AF]">
-                  Suporta PNG, JPG, WEBP ou PDF · Ignora dias OFF / HOL / 0h
+                  {t.ocr.uploadHelp}
                 </span>
               </>
             )}
@@ -540,7 +553,7 @@ export function OcrScannerModal({
                 <div className="flex items-center gap-2">
                   <FileImage className="w-4 h-4 text-[#34D399]" />
                   <span className="text-xs font-bold text-slate-900 dark:text-[#F3F4F6]">
-                    {scannedShifts.length} turno(s) encontrado(s)
+                    {t.ocr.shiftsFound.replace('{count}', String(scannedShifts.length))}
                     {detectedLocation ? ` · ${detectedLocation}` : ''}
                   </span>
                 </div>
@@ -549,7 +562,7 @@ export function OcrScannerModal({
                   onClick={toggleSelectAll}
                   className="text-xs font-semibold text-[#60A5FA] hover:underline cursor-pointer"
                 >
-                  {selectedCount === scannedShifts.length ? 'Desmarcar todos' : 'Marcar todos'}
+                  {selectedCount === scannedShifts.length ? t.ocr.deselectAll : t.ocr.selectAll}
                 </button>
               </div>
 
@@ -586,10 +599,10 @@ export function OcrScannerModal({
                           ) : (
                             <Square className="w-4 h-4 text-[#9CA3AF]" />
                           )}
-                          <span>Incluir turno</span>
+                          <span>{t.ocr.includeShift}</span>
                           {isSun && typeof activeJob?.sundayRate === 'number' && activeJob.sundayRate > 0 && (
                             <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-[#132D5E] text-[#60A5FA] border border-[#2979FF]/40">
-                              ⭐ Dom ({formatMoney(activeJob.sundayRate, currency)}/h)
+                              {t.ocr.sundayRateBadge.replace('{rate}', formatMoney(activeJob.sundayRate, currency))}
                             </span>
                           )}
                         </button>
@@ -597,7 +610,7 @@ export function OcrScannerModal({
                         <div className="flex items-center gap-2">
                           {existingKeys.has(`${row.date}|${row.startTime}|${row.endTime}`) && (
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#132D5E] text-[#60A5FA]">
-                              Já existe
+                              {t.ocr.alreadyExists}
                             </span>
                           )}
                           <span className="font-mono text-xs font-semibold tabular-nums text-[#34D399]">
@@ -639,7 +652,7 @@ export function OcrScannerModal({
                         <input
                           type="text"
                           value={row.notes}
-                          placeholder="Observação..."
+                          placeholder={lang === 'en' ? 'Notes...' : lang === 'es' ? 'Observación...' : 'Observação...'}
                           onChange={(e) => updateRow(row.tempId, { notes: e.target.value })}
                           className="col-span-3 sm:col-span-1 px-2 py-1.5 text-xs rounded-lg bg-white dark:bg-[#0B0E13] border border-slate-200 dark:border-[#1F2733]"
                         />
@@ -656,8 +669,8 @@ export function OcrScannerModal({
         <div className="px-5 py-3.5 border-t border-slate-200 dark:border-[#1F2733] flex items-center justify-between gap-3 shrink-0 bg-slate-50 dark:bg-[#0B0E13]">
           <span className="text-xs text-slate-500 dark:text-[#9CA3AF]">
             {scannedShifts.length > 0
-              ? `${selectedCount} selecionado(s) para ${effectiveJobName}`
-              : 'Envie uma foto para extrair'}
+              ? t.ocr.selectedForJob.replace('{count}', String(selectedCount)).replace('{job}', effectiveJobName)
+              : (lang === 'en' ? 'Upload a photo to extract' : lang === 'es' ? 'Sube una foto para extraer' : 'Envie uma foto para extrair')}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -665,7 +678,7 @@ export function OcrScannerModal({
               onClick={onClose}
               className="min-h-[42px] px-4 py-2 text-xs font-semibold text-slate-600 dark:text-[#9CA3AF] hover:bg-slate-200 dark:hover:bg-[#1C222D] rounded-xl cursor-pointer"
             >
-              Fechar
+              {t.ocr.close}
             </button>
             {scannedShifts.length > 0 && (
               <button
@@ -675,7 +688,7 @@ export function OcrScannerModal({
                 className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-[#2979FF] hover:bg-[#1E66E5] text-white disabled:opacity-50 cursor-pointer"
               >
                 <Check className="w-4 h-4" />
-                {isImporting ? 'Importando...' : `Importar ${selectedCount} turno(s)`}
+                {isImporting ? t.ocr.alreadyImporting : t.ocr.importShiftsBtn.replace('{count}', String(selectedCount))}
               </button>
             )}
           </div>

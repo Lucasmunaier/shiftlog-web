@@ -5,15 +5,18 @@ import {
   JOB_COLORS,
   Job,
   JobInput,
+  LanguageCode,
   SCHEMA_LIMITS,
   Shift,
 } from '../types/shiftlog';
 import { formatDurationHM, formatMoney, getJobInitials } from '../lib/dateUtils';
+import { getTranslations } from '../lib/i18n';
 
 interface JobsViewProps {
   jobs: Job[];
   shifts: Shift[];
   currency: CurrencyCode;
+  lang?: LanguageCode;
   openCreateSignal?: number;
   onCreateJob: (input: JobInput) => Promise<string>;
   onUpdateJob: (id: string, input: JobInput) => Promise<void>;
@@ -24,11 +27,14 @@ export function JobsView({
   jobs,
   shifts,
   currency,
+  lang = 'pt',
   openCreateSignal,
   onCreateJob,
   onUpdateJob,
   onDeleteJob,
 }: JobsViewProps) {
+  const t = getTranslations(lang);
+
   const [modalOpen, setModalOpen] = useState(false);
   const [editingJob, setEditingJob] = useState<Job | null>(null);
   const [name, setName] = useState('');
@@ -94,7 +100,16 @@ export function JobsView({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
-      setErrorMsg('Informe o nome do local de trabalho.');
+      setErrorMsg(t.jobs.nameLabel);
+      return;
+    }
+
+    const rate = Math.max(0, Number(hourlyRate.replace(',', '.')) || 0);
+    const sunRate = Math.max(0, Number(sundayRate.replace(',', '.')) || 0);
+    const breakMin = Math.max(0, Math.min(SCHEMA_LIMITS.MAX_BREAK_MINUTES, Number(defaultBreakMinutes) || 0));
+
+    if (rate <= 0) {
+      setErrorMsg('Informe um valor de hora válido maior que zero.');
       return;
     }
 
@@ -102,14 +117,15 @@ export function JobsView({
     setErrorMsg(null);
     try {
       const payload: JobInput = {
-        name: name.trim(),
-        initials: (initials.trim() || getJobInitials(name)).toUpperCase().slice(0, 3),
-        hourlyRate: Math.max(0, Number(hourlyRate.replace(',', '.')) || 0),
-        sundayRate: Math.max(0, Number(sundayRate.replace(',', '.')) || 0),
-        defaultBreakMinutes: Math.max(0, Math.round(Number(defaultBreakMinutes) || 0)),
+        name: name.trim().slice(0, SCHEMA_LIMITS.NAME_MAX),
+        initials: (initials.trim() || getJobInitials(name)).slice(0, 3).toUpperCase(),
+        hourlyRate: rate,
+        sundayRate: sunRate > 0 ? sunRate : undefined,
+        defaultBreakMinutes: breakMin,
         unpaidBreak,
         color,
       };
+
       if (editingJob) {
         await onUpdateJob(editingJob.id, payload);
       } else {
@@ -117,7 +133,7 @@ export function JobsView({
       }
       setModalOpen(false);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erro ao salvar local.');
+      setErrorMsg(err instanceof Error ? err.message : 'Falha ao salvar local.');
     } finally {
       setIsSaving(false);
     }
@@ -125,73 +141,74 @@ export function JobsView({
 
   return (
     <div className="space-y-4 pb-20 sm:pb-8">
+      {/* Header */}
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-slate-900 dark:text-[#F3F4F6]">
-            Locais de Trabalho
+            {t.jobs.title}
           </h2>
           <p className="text-xs text-slate-500 dark:text-[#9CA3AF]">
-            Configure tarifa/hora, pausa padrão e cor de cada restaurante ou empresa
+            {t.jobs.subtitle}
           </p>
         </div>
         <button
           type="button"
           onClick={openCreate}
-          className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2979FF] hover:bg-[#1E66E5] text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+          className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#2979FF] hover:bg-[#1E66E5] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-md"
         >
           <Plus className="w-4 h-4" />
-          Novo Local
+          <span>{t.jobs.addJob}</span>
         </button>
       </div>
 
+      {/* Jobs List */}
       {jobs.length === 0 ? (
         <div className="bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-[20px] p-8 text-center space-y-3">
-          <div className="w-12 h-12 mx-auto rounded-2xl bg-[#132D5E] text-[#60A5FA] flex items-center justify-center">
+          <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-[#1C222D] text-slate-400 mx-auto flex items-center justify-center">
             <Briefcase className="w-6 h-6" />
           </div>
           <h3 className="text-sm font-bold text-slate-900 dark:text-[#F3F4F6]">
-            Nenhum local cadastrado
+            {t.jobs.emptyTitle}
           </h3>
           <p className="text-xs text-slate-500 dark:text-[#9CA3AF] max-w-sm mx-auto">
-            Adicione seu restaurante ou empresa (ex: Coqbull) com valor/hora e pausa padrão para agilizar o ponto e o OCR.
+            {t.jobs.emptyDesc}
           </p>
           <button
             type="button"
             onClick={openCreate}
-            className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2979FF] text-white text-xs font-bold cursor-pointer"
+            className="min-h-[40px] px-4 py-2 rounded-xl bg-[#2979FF] text-white text-xs font-bold cursor-pointer"
           >
-            <Plus className="w-4 h-4" />
-            Adicionar Local
+            {t.jobs.newJob}
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {jobs.map((job) => {
             const st = statsByJob.get(job.id) ?? { count: 0, paidMinutes: 0, totalPay: 0 };
             return (
               <div
                 key={job.id}
-                className="bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-[20px] p-4 sm:p-5 space-y-4"
+                className="bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-[20px] p-5 space-y-4 shadow-sm"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className="w-11 h-11 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0"
+                    <span
+                      className="w-11 h-11 rounded-2xl text-sm font-bold text-white flex items-center justify-center shrink-0 shadow-xs"
                       style={{ backgroundColor: job.color }}
                     >
                       {job.initials}
-                    </div>
+                    </span>
                     <div className="min-w-0">
                       <h3 className="text-sm font-bold text-slate-900 dark:text-[#F3F4F6] truncate">
                         {job.name}
                       </h3>
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <p className="font-mono text-xs tabular-nums text-[#60A5FA] font-semibold">
+                      <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                        <span className="font-mono text-xs font-semibold tabular-nums text-[#60A5FA]">
                           {formatMoney(job.hourlyRate, currency)}/h
-                        </p>
+                        </span>
                         {typeof job.sundayRate === 'number' && job.sundayRate > 0 && (
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-[#132D5E] text-[#60A5FA] border border-[#2979FF]/30">
-                            Dom: {formatMoney(job.sundayRate, currency)}/h
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-[#132D5E] text-[#60A5FA] border border-[#2979FF]/40">
+                            {t.jobs.sundayBadge}{formatMoney(job.sundayRate, currency)}/h
                           </span>
                         )}
                       </div>
@@ -234,7 +251,7 @@ export function JobsView({
                 <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-[#9CA3AF]">
                   <Coffee className="w-3.5 h-3.5 text-[#FBBF24]" />
                   <span>
-                    Pausa padrão: <strong className="font-mono">{job.defaultBreakMinutes}m</strong> (
+                    {t.jobs.breakLabel}: <strong className="font-mono">{job.defaultBreakMinutes}m</strong> (
                     {job.unpaidBreak ? 'descontada' : 'remunerada'})
                   </span>
                 </div>
@@ -284,7 +301,7 @@ export function JobsView({
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900 dark:text-[#F3F4F6]">
-                {editingJob ? 'Editar Local' : 'Novo Local de Trabalho'}
+                {editingJob ? t.jobs.editJob : t.jobs.newJob}
               </h3>
               <button
                 type="button"
@@ -302,7 +319,7 @@ export function JobsView({
             <div className="grid grid-cols-4 gap-3">
               <div className="col-span-3">
                 <label className="block text-xs font-medium text-slate-600 dark:text-[#9CA3AF] mb-1.5">
-                  Nome do Restaurante / Empresa *
+                  {t.jobs.nameLabel} *
                 </label>
                 <input
                   type="text"
@@ -316,14 +333,14 @@ export function JobsView({
                       setInitials(getJobInitials(next));
                     }
                   }}
-                  placeholder="Ex: Coqbull"
-                  className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13]"
+                  placeholder={t.jobs.namePlaceholder}
+                  className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13] text-slate-900 dark:text-[#F3F4F6]"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-[#9CA3AF] mb-1.5">
-                  Iniciais
+                  {t.jobs.initialsLabel}
                 </label>
                 <input
                   type="text"
@@ -334,7 +351,7 @@ export function JobsView({
                     setInitials(e.target.value.toUpperCase());
                   }}
                   placeholder="CO"
-                  className="w-full px-2.5 py-2.5 text-sm font-mono font-bold text-center uppercase rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13]"
+                  className="w-full px-2.5 py-2.5 text-sm font-mono font-bold text-center uppercase rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13] text-slate-900 dark:text-[#F3F4F6]"
                 />
               </div>
             </div>
@@ -342,7 +359,7 @@ export function JobsView({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-[#9CA3AF] mb-1.5">
-                  Valor / hora padrão
+                  {t.jobs.baseRateLabel}
                 </label>
                 <input
                   type="number"
@@ -350,12 +367,12 @@ export function JobsView({
                   min="0"
                   value={hourlyRate}
                   onChange={(e) => setHourlyRate(e.target.value)}
-                  className="w-full px-3 py-2.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13]"
+                  className="w-full px-3 py-2.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13] text-slate-900 dark:text-[#F3F4F6]"
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-[#9CA3AF] mb-1.5">
-                  Taxa Domingo (€/h)
+                  {t.jobs.sundayRateLabel}
                 </label>
                 <input
                   type="number"
@@ -364,18 +381,18 @@ export function JobsView({
                   value={sundayRate}
                   onChange={(e) => setSundayRate(e.target.value)}
                   placeholder="0 (mesma taxa)"
-                  className="w-full px-3 py-2.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13]"
+                  className="w-full px-3 py-2.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13] text-slate-900 dark:text-[#F3F4F6]"
                 />
               </div>
             </div>
 
             <div className="p-2.5 rounded-xl bg-[#132D5E]/30 border border-[#2979FF]/30 text-[11px] text-[#60A5FA]">
-              ⭐ <strong>Regra da Irlanda:</strong> domingos têm remuneração adicional. Ao registrar ou ler turnos de domingo por foto, o ShiftLog aplicará esta taxa automaticamente.
+              {t.jobs.sundayRateHelp}
             </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-[#9CA3AF] mb-1.5">
-                Pausa padrão (minutos)
+                {t.jobs.breakLabel}
               </label>
               <input
                 type="number"
@@ -384,13 +401,13 @@ export function JobsView({
                 max="480"
                 value={defaultBreakMinutes}
                 onChange={(e) => setDefaultBreakMinutes(e.target.value)}
-                className="w-full px-3 py-2.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13]"
+                className="w-full px-3 py-2.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13] text-slate-900 dark:text-[#F3F4F6]"
               />
             </div>
 
             <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-100 dark:bg-[#1C222D] border border-slate-200 dark:border-[#1F2733] cursor-pointer">
               <span className="text-xs font-medium text-slate-800 dark:text-[#F3F4F6]">
-                Pausa não remunerada (descontar do total)
+                {t.jobs.unpaidBreak}
               </span>
               <input
                 type="checkbox"
@@ -402,7 +419,7 @@ export function JobsView({
 
             <div>
               <span className="block text-xs font-medium text-slate-600 dark:text-[#9CA3AF] mb-2">
-                Cor do badge
+                {t.jobs.colorLabel}
               </span>
               <div className="flex items-center gap-2 flex-wrap">
                 {JOB_COLORS.map((hex) => (
@@ -426,14 +443,14 @@ export function JobsView({
                 onClick={() => setModalOpen(false)}
                 className="min-h-[42px] px-4 py-2 text-xs font-semibold text-slate-500 dark:text-[#9CA3AF] cursor-pointer"
               >
-                Cancelar
+                {t.jobs.cancel}
               </button>
               <button
                 type="submit"
                 disabled={isSaving}
-                className="min-h-[42px] px-5 py-2 rounded-xl bg-[#2979FF] hover:bg-[#1E66E5] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                className="min-h-[42px] px-5 py-2 rounded-xl bg-[#2979FF] hover:bg-[#1E66E5] text-white text-xs font-bold cursor-pointer disabled:opacity-60 shadow-md"
               >
-                {isSaving ? 'Salvando...' : editingJob ? 'Salvar Alterações' : 'Criar Local'}
+                {isSaving ? 'Salvando...' : t.jobs.save}
               </button>
             </div>
           </form>

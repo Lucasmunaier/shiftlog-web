@@ -14,6 +14,8 @@ import {
   MONTH_NAMES_LOWER_EN,
   MONTH_NAMES_LOWER_ES,
   MONTH_NAMES_LOWER_PT,
+  WEEKDAY_MON_FIRST_EN,
+  WEEKDAY_MON_FIRST_ES,
   WEEKDAY_MON_FIRST_PT,
   formatDecimalHours,
   formatDurationHM,
@@ -24,6 +26,7 @@ import {
   getTodayIso,
   toIsoDate,
 } from '../lib/dateUtils';
+import { getTranslations } from '../lib/i18n';
 
 interface CalendarViewProps {
   year: number;
@@ -51,6 +54,8 @@ export function CalendarView({
   onAddShiftForDate,
   onEditShift,
 }: CalendarViewProps) {
+  const t = getTranslations(lang);
+
   // 1. Persisted display mode: 'list' | 'grid' | 'table'
   const [mode, setMode] = useState<CalendarDisplayMode>(() => {
     if (typeof window !== 'undefined') {
@@ -150,8 +155,8 @@ export function CalendarView({
   }, [monthShifts]);
 
   const listRows = useMemo(
-    () => getDescendingMonthDays(year, monthIndex, maxShiftDay),
-    [year, monthIndex, maxShiftDay]
+    () => getDescendingMonthDays(year, monthIndex, maxShiftDay, lang),
+    [year, monthIndex, maxShiftDay, lang]
   );
 
   const gridCells = useMemo(
@@ -173,7 +178,7 @@ export function CalendarView({
       });
       return {
         tableFilteredShifts: sorted,
-        periodNavigationLabel: `TODOS OS TURNOS (${shifts.length})`,
+        periodNavigationLabel: `${t.calendar.allShifts} (${shifts.length})`,
       };
     }
 
@@ -185,9 +190,10 @@ export function CalendarView({
         const cmp = a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime);
         return sortAscending ? cmp : -cmp;
       });
+      const yearPrefix = lang === 'en' ? 'YEAR' : lang === 'es' ? 'AÑO' : 'ANO DE';
       return {
         tableFilteredShifts: sorted,
-        periodNavigationLabel: `ANO DE ${curY}`,
+        periodNavigationLabel: `${yearPrefix} ${curY}`,
       };
     }
 
@@ -200,7 +206,13 @@ export function CalendarView({
         const cmp = a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime);
         return sortAscending ? cmp : -cmp;
       });
-      const lbl = `${MONTH_NAMES_LOWER_PT[curM].toUpperCase()} DE ${curY}`;
+      const monthNames =
+        lang === 'en'
+          ? MONTH_NAMES_LOWER_EN
+          : lang === 'es'
+          ? MONTH_NAMES_LOWER_ES
+          : MONTH_NAMES_LOWER_PT;
+      const lbl = lang === 'en' ? `${monthNames[curM].toUpperCase()} ${curY}` : `${monthNames[curM].toUpperCase()} DE ${curY}`;
       return {
         tableFilteredShifts: sorted,
         periodNavigationLabel: lbl,
@@ -231,9 +243,10 @@ export function CalendarView({
         sunday.getMonth() + 1
       ).padStart(2, '0')}`;
 
+      const weekPrefix = lang === 'en' ? 'WEEK' : 'SEMANA';
       return {
         tableFilteredShifts: sorted,
-        periodNavigationLabel: `SEMANA: ${mStartStr} A ${mEndStr}`,
+        periodNavigationLabel: `${weekPrefix}: ${mStartStr} ${lang === 'en' ? '-' : 'A'} ${mEndStr}`,
       };
     }
 
@@ -266,11 +279,12 @@ export function CalendarView({
       '0'
     )} - ${String(endDay).padStart(2, '0')}/${String(curM + 1).padStart(2, '0')}`;
 
+    const payPeriodPrefix = lang === 'en' ? 'PAY PERIOD' : 'QUINZENA';
     return {
       tableFilteredShifts: sorted,
-      periodNavigationLabel: `QUINZENA: ${label}`,
+      periodNavigationLabel: `${payPeriodPrefix}: ${label}`,
     };
-  }, [tablePeriod, shifts, tableAnchorDate, sortAscending]);
+  }, [tablePeriod, shifts, tableAnchorDate, sortAscending, lang, t]);
 
   // Totals for the current Table view
   const tableTotals = useMemo(() => {
@@ -392,7 +406,7 @@ export function CalendarView({
         <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-[#1F2733] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-[#F3F4F6] tracking-tight truncate">
-              {mode === 'table' ? 'Turnos e Horas' : monthLabel}
+              {mode === 'table' ? (lang === 'en' ? 'Shifts & Hours' : lang === 'es' ? 'Turnos y Horas' : 'Turnos e Horas') : monthLabel}
             </h2>
             <p className="font-mono text-xs sm:text-sm tabular-nums text-slate-500 dark:text-[#9CA3AF] mt-0.5">
               <span className="text-[#34D399] font-semibold">
@@ -414,7 +428,7 @@ export function CalendarView({
               <button
                 type="button"
                 onClick={() => handleSetMode('list')}
-                title="Modo Lista Diária (HoursLog)"
+                title={t.calendar.viewList}
                 className={`min-h-[36px] px-2.5 sm:px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   mode === 'list'
                     ? 'bg-[#132D5E] text-[#60A5FA] border border-[#2979FF]/40 shadow-xs'
@@ -422,13 +436,13 @@ export function CalendarView({
                 }`}
               >
                 <List className="w-3.5 h-3.5" />
-                <span>Lista</span>
+                <span>{t.calendar.viewList}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => handleSetMode('grid')}
-                title="Modo Grade Mensal (Seg–Dom)"
+                title={t.calendar.viewGrid}
                 className={`min-h-[36px] px-2.5 sm:px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   mode === 'grid'
                     ? 'bg-[#132D5E] text-[#60A5FA] border border-[#2979FF]/40 shadow-xs'
@@ -436,13 +450,13 @@ export function CalendarView({
                 }`}
               >
                 <CalendarDays className="w-3.5 h-3.5" />
-                <span>Grade</span>
+                <span>{t.calendar.viewGrid}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => handleSetMode('table')}
-                title="Modo Tabela Organizada (Work Log)"
+                title={t.calendar.viewTable}
                 className={`min-h-[36px] px-2.5 sm:px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   mode === 'table'
                     ? 'bg-[#132D5E] text-[#60A5FA] border border-[#2979FF]/40 shadow-xs'
@@ -450,7 +464,7 @@ export function CalendarView({
                 }`}
               >
                 <TableProperties className="w-3.5 h-3.5" />
-                <span>Tabela</span>
+                <span>{t.calendar.viewTable}</span>
               </button>
             </div>
 
@@ -460,7 +474,7 @@ export function CalendarView({
                 <button
                   type="button"
                   onClick={onPrevMonth}
-                  aria-label="Mês anterior"
+                  aria-label={lang === 'en' ? 'Previous' : 'Anterior'}
                   className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl bg-slate-100 dark:bg-[#1C222D] border border-slate-200 dark:border-[#1F2733] text-slate-700 dark:text-[#F3F4F6] hover:border-[#2979FF] cursor-pointer"
                 >
                   <ChevronLeft className="w-4 h-4" />
@@ -468,7 +482,7 @@ export function CalendarView({
                 <button
                   type="button"
                   onClick={onNextMonth}
-                  aria-label="Próximo mês"
+                  aria-label={lang === 'en' ? 'Next' : lang === 'es' ? 'Siguiente' : 'Próximo'}
                   className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl bg-slate-100 dark:bg-[#1C222D] border border-slate-200 dark:border-[#1F2733] text-slate-700 dark:text-[#F3F4F6] hover:border-[#2979FF] cursor-pointer"
                 >
                   <ChevronRight className="w-4 h-4" />
@@ -486,11 +500,11 @@ export function CalendarView({
             {/* Top Period Tabs (ALL, PAY PERIOD, WEEK, MONTH, YEAR) */}
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-[#1F2733] bg-[#0284C7]/90 dark:bg-[#132D5E]/60 text-white overflow-x-auto">
               {[
-                { id: 'all', label: 'ALL' },
-                { id: 'pay_period', label: 'PAY PERIOD' },
-                { id: 'week', label: 'WEEK' },
-                { id: 'month', label: 'MONTH' },
-                { id: 'year', label: 'YEAR' },
+                { id: 'all', label: t.calendar.tableTabs.all },
+                { id: 'pay_period', label: t.calendar.tableTabs.payPeriod },
+                { id: 'week', label: t.calendar.tableTabs.week },
+                { id: 'month', label: t.calendar.tableTabs.month },
+                { id: 'year', label: t.calendar.tableTabs.year },
               ].map((tab) => {
                 const active = tablePeriod === tab.id;
                 return (
@@ -523,16 +537,16 @@ export function CalendarView({
                         type="button"
                         onClick={() => setSortAscending((a) => !a)}
                         className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-[#F3F4F6] cursor-pointer"
-                        title="Inverter ordem das datas"
+                        title={t.calendar.sortByDate}
                       >
-                        <span>Date</span>
+                        <span>{t.calendar.tableCols.date}</span>
                         <ArrowDownUp className="w-3.5 h-3.5 text-[#2979FF]" />
                       </button>
                     </th>
                     <th className="py-3 px-4 text-center border-r border-slate-200 dark:border-[#1F2733]">
-                      Hours
+                      {t.calendar.tableCols.hours}
                     </th>
-                    <th className="py-3 px-4 text-right">Wages</th>
+                    <th className="py-3 px-4 text-right">{t.calendar.tableCols.wages}</th>
                   </tr>
                 </thead>
 
@@ -540,7 +554,7 @@ export function CalendarView({
                   {tableFilteredShifts.length === 0 ? (
                     <tr>
                       <td colSpan={3} className="py-8 text-center text-xs text-slate-500 dark:text-[#9CA3AF]">
-                        Nenhum turno registrado para este período.
+                        {t.calendar.noShiftsPeriod}
                       </td>
                     </tr>
                   ) : (
@@ -610,7 +624,7 @@ export function CalendarView({
                   <tfoot>
                     <tr className="border-t-2 border-slate-200 dark:border-[#1F2733] bg-slate-100/90 dark:bg-[#0B0E13] font-bold text-xs">
                       <td className="py-3.5 px-4 text-right border-r border-slate-200 dark:border-[#1F2733] uppercase tracking-wider text-slate-600 dark:text-[#9CA3AF]">
-                        Total:
+                        {t.calendar.tableCols.total}
                       </td>
                       <td className="py-3.5 px-4 text-center border-r border-slate-200 dark:border-[#1F2733] font-mono tabular-nums text-[#60A5FA]">
                         <div>{tableTotals.totalHoursDecimal}</div>
@@ -632,7 +646,7 @@ export function CalendarView({
               <div className="flex items-center justify-between flex-wrap gap-3">
                 <div className="min-w-0">
                   <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-[#9CA3AF]">
-                    PAYCHECK · GANHO ESTIMADO
+                    {t.calendar.paycheck}
                   </p>
                   <p className="font-mono text-3xl sm:text-4xl font-extrabold tabular-nums text-[#34D399] tracking-tight mt-0.5">
                     {formatMoney(tableTotals.totalPay, currency)}
@@ -641,17 +655,17 @@ export function CalendarView({
                   {/* Prominent Total Hours requested by user */}
                   <div className="flex items-center gap-2 mt-1.5 flex-wrap font-mono text-xs tabular-nums">
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#132D5E] text-[#60A5FA] font-bold">
-                      Total de Horas: {formatDurationHM(tableTotals.totalMinutes)} ({tableTotals.totalHoursDecimal}h)
+                      {t.calendar.hours}: {formatDurationHM(tableTotals.totalMinutes)} ({tableTotals.totalHoursDecimal}h)
                     </span>
                     <span className="text-slate-500 dark:text-[#9CA3AF]">
-                      · Média: {formatMoney(tableTotals.avgHourly, currency)}/h ({tableTotals.count} turnos)
+                      · {t.calendar.avgLabel} {formatMoney(tableTotals.avgHourly, currency)}/h ({tableTotals.count} {lang === 'en' ? 'shifts' : 'turnos'})
                     </span>
                   </div>
                 </div>
 
                 <div className="text-right p-3 rounded-xl bg-slate-50 dark:bg-[#1C222D] border border-slate-200 dark:border-[#1F2733] text-xs font-mono tabular-nums">
                   <p className="text-slate-500 dark:text-[#9CA3AF] text-[10px] uppercase tracking-wider mb-1">
-                    Detalhamento
+                    {t.calendar.breakdown}
                   </p>
                   <p className="text-[#60A5FA]">
                     Base: {formatMoney(tableTotals.totalBase, currency)}
@@ -741,7 +755,7 @@ export function CalendarView({
                         </span>
                         {row.isToday && (
                           <span className="px-1.5 py-0.5 rounded bg-[#132D5E] text-[#60A5FA] text-[10px] font-semibold">
-                            Hoje
+                            {t.calendar.today}
                           </span>
                         )}
                       </div>
@@ -761,7 +775,7 @@ export function CalendarView({
                               e.stopPropagation();
                               onAddShiftForDate(row.isoDate);
                             }}
-                            title="Adicionar outro turno neste dia"
+                            title={t.calendar.addAnotherShift}
                             className="ml-1 w-6 h-6 rounded-lg bg-slate-100 dark:bg-[#1C222D] text-[#60A5FA] hover:bg-[#132D5E] flex items-center justify-center cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" />
@@ -769,7 +783,7 @@ export function CalendarView({
                         </div>
                       ) : (
                         <span className="text-[11px] text-slate-400 dark:text-[#9CA3AF]/50">
-                          Toque para registrar
+                          {t.calendar.addShiftPrompt}
                         </span>
                       )}
                     </div>
@@ -792,7 +806,12 @@ export function CalendarView({
         {mode === 'grid' && (
           <div className="p-4 space-y-4">
             <div className="grid grid-cols-7 gap-1 text-center">
-              {WEEKDAY_MON_FIRST_PT.map((label, idx) => (
+              {(lang === 'en'
+                ? WEEKDAY_MON_FIRST_EN
+                : lang === 'es'
+                ? WEEKDAY_MON_FIRST_ES
+                : WEEKDAY_MON_FIRST_PT
+              ).map((label, idx) => (
                 <div
                   key={label}
                   className={`text-[11px] font-bold py-1 ${
@@ -852,7 +871,7 @@ export function CalendarView({
             <div className="pt-3 border-t border-slate-200 dark:border-[#1F2733] space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="font-mono text-xs font-bold text-slate-900 dark:text-[#F3F4F6]">
-                  Turnos em {selectedGridDate.split('-').reverse().join('/')}
+                  {t.calendar.shiftsOnDate.replace('{date}', selectedGridDate.split('-').reverse().join('/'))}
                 </span>
                 <button
                   type="button"
@@ -860,12 +879,12 @@ export function CalendarView({
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#132D5E] text-[#60A5FA] text-xs font-semibold hover:bg-[#2979FF] hover:text-white transition-colors cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  Novo turno
+                  {t.calendar.newShiftBtn}
                 </button>
               </div>
               {selectedDayShifts.length === 0 ? (
                 <p className="text-xs text-slate-500 dark:text-[#9CA3AF] py-3 text-center bg-slate-50 dark:bg-[#0B0E13] rounded-xl border border-slate-200 dark:border-[#1F2733]">
-                  Nenhum turno registrado nesta data.
+                  {t.calendar.noShiftsDate}
                 </p>
               ) : (
                 <div className="space-y-2">{selectedDayShifts.map(renderShiftCard)}</div>
@@ -879,7 +898,7 @@ export function CalendarView({
       <button
         type="button"
         onClick={() => onAddShiftForDate(getTodayIso())}
-        aria-label="Adicionar turno manualmente"
+        aria-label={t.calendar.addShift}
         className="fixed bottom-24 sm:bottom-7 right-5 sm:right-8 z-30 w-14 h-14 rounded-2xl bg-[#2979FF] hover:bg-[#1E66E5] text-white shadow-xl shadow-[#2979FF]/30 flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
       >
         <Plus className="w-6 h-6" />
