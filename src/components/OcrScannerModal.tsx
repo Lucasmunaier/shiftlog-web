@@ -1,12 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Calendar,
   Check,
   CheckSquare,
-  FileImage,
   Loader2,
-  ScanText,
   Square,
   Upload,
   X,
@@ -46,8 +43,10 @@ interface OcrScannerModalProps {
 
 async function compressImageIfNeeded(file: File): Promise<{ dataUrl: string; mimeType: string }> {
   if (file.type === 'application/pdf') {
-    if (file.size > 8 * 1024 * 1024) {
-      throw new Error('O arquivo PDF excede o limite de 8MB. Envie um arquivo menor ou uma foto.');
+    if (file.size > 3.5 * 1024 * 1024) {
+      throw new Error(
+        'O arquivo PDF excede o limite de 3.5MB. Envie uma foto da escala ou um PDF menor.'
+      );
     }
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
@@ -63,7 +62,7 @@ async function compressImageIfNeeded(file: File): Promise<{ dataUrl: string; mim
     const objectUrl = URL.createObjectURL(file);
     img.onload = () => {
       URL.revokeObjectURL(objectUrl);
-      const maxDim = 1500;
+      const maxDim = 1200;
       let { width, height } = img;
       if (width > maxDim || height > maxDim) {
         const scale = maxDim / Math.max(width, height);
@@ -82,11 +81,14 @@ async function compressImageIfNeeded(file: File): Promise<{ dataUrl: string; mim
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, 0, 0, width, height);
 
-      let quality = 0.78;
+      let quality = 0.74;
       let dataUrl = canvas.toDataURL('image/jpeg', quality);
-      // If base64 payload is still above 1.2MB, step down quality slightly
-      if (dataUrl.length > 1.2 * 1024 * 1024) {
-        quality = 0.65;
+      if (dataUrl.length > 750 * 1024) {
+        quality = 0.60;
+        dataUrl = canvas.toDataURL('image/jpeg', quality);
+      }
+      if (dataUrl.length > 750 * 1024) {
+        quality = 0.48;
         dataUrl = canvas.toDataURL('image/jpeg', quality);
       }
       resolve({ dataUrl, mimeType: 'image/jpeg' });
@@ -114,7 +116,7 @@ export function OcrScannerModal({
   const t = getTranslations(lang);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedJobId, setSelectedJobId] = useState<string>(defaultJobId || jobs[0]?.id || '');
-  const [customJobName, setCustomJobName] = useState<string>('Coqbull');
+  const [customJobName, setCustomJobName] = useState<string>('');
   const [customHourlyRate, setCustomHourlyRate] = useState<string>('14.15');
   const [customBreakMinutes, setCustomBreakMinutes] = useState<string>('30');
   const [customUnpaidBreak, setCustomUnpaidBreak] = useState<boolean>(true);
@@ -162,7 +164,7 @@ export function OcrScannerModal({
     [jobs, selectedJobId]
   );
 
-  const effectiveJobName = activeJob?.name || customJobName.trim() || detectedLocation || 'Trabalho';
+  const effectiveJobName = activeJob?.name || customJobName.trim() || detectedLocation || t.tabs.jobs;
   const effectiveInitials = activeJob?.initials || getJobInitials(effectiveJobName);
   const effectiveColor = activeJob?.color || JOB_COLORS[0];
   const effectiveRate = activeJob
@@ -190,11 +192,7 @@ export function OcrScannerModal({
 
     try {
       const { dataUrl, mimeType } = await compressImageIfNeeded(file);
-      if (mimeType !== 'application/pdf') {
-        setPreviewUrl(dataUrl);
-      } else {
-        setPreviewUrl(null);
-      }
+      setPreviewUrl(mimeType !== 'application/pdf' ? dataUrl : null);
 
       const res = await fetch('/api/scan-roster', {
         method: 'POST',
@@ -217,9 +215,7 @@ export function OcrScannerModal({
       }
 
       if (!res.ok) {
-        if (payload?.error) {
-          throw new Error(payload.error);
-        }
+        if (payload?.error) throw new Error(payload.error);
         if (res.status === 413) {
           throw new Error(
             'A foto da escala é muito pesada para o servidor. Tente tirar uma foto mais aproximada da sua seção.'
@@ -227,12 +223,17 @@ export function OcrScannerModal({
         }
         if (res.status === 504 || res.status === 408) {
           throw new Error(
-            'Tempo limite excedido ao analisar a escala. Tente novamente em alguns instantes.'
+            'Tempo limite excedido ao analisar a escala. Tente novamente em alguns instantes com uma foto aproximada.'
           );
         }
         if (res.status === 503) {
           throw new Error(
-            'O serviço de IA está com alta demanda momentânea. Tente novamente em instantes.'
+            'O serviço está com alta demanda momentânea. Tente novamente em instantes.'
+          );
+        }
+        if (res.status === 500 && rawText.includes('FUNCTION_INVOCATION_FAILED')) {
+          throw new Error(
+            'O servidor demorou para processar a escala. Tente reenviar uma foto mais aproximada.'
           );
         }
         const snippet = rawText ? rawText.slice(0, 150) : '';
@@ -245,7 +246,7 @@ export function OcrScannerModal({
 
       if (payload.detectedLocation) {
         setDetectedLocation(payload.detectedLocation);
-        if (!activeJob && (!customJobName || customJobName === 'Coqbull')) {
+        if (!activeJob && !customJobName) {
           setCustomJobName(payload.detectedLocation);
         }
         const matched = jobs.find(
@@ -340,38 +341,42 @@ export function OcrScannerModal({
     }
   };
 
+  const confidenceLabel = (c: OcrScannedShift['confidence']) =>
+    c === 'alta'
+      ? t.ocr.confidenceHigh
+      : c === 'media'
+      ? t.ocr.confidenceMed
+      : t.ocr.confidenceLow;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-xs sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ocr-modal-title"
     >
-      <div className="w-full max-w-2xl bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-t-[24px] sm:rounded-[20px] shadow-2xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div className="w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl shadow-xl max-h-[92vh] flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-[#1F2733] flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#132D5E] text-[#60A5FA] flex items-center justify-center shrink-0">
-              <ScanText className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <h2
-                id="ocr-modal-title"
-                className="text-base font-bold text-slate-900 dark:text-[#F3F4F6] truncate"
-              >
-                {t.ocr.modalTitle}
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-[#9CA3AF] truncate">
-                {t.ocr.searchingFor}{' '}
-                <strong className="text-[#60A5FA]">{workerName || t.ocr.allWorkers}</strong>
-              </p>
-            </div>
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0">
+            <h2
+              id="ocr-modal-title"
+              className="text-base font-bold text-slate-900 dark:text-slate-100 truncate"
+            >
+              {t.ocr.modalTitle}
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              {t.ocr.searchingFor}{' '}
+              <strong className="text-slate-700 dark:text-slate-200">
+                {workerName || t.ocr.allWorkers}
+              </strong>
+            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 dark:text-[#9CA3AF] hover:bg-slate-100 dark:hover:bg-[#1C222D] cursor-pointer"
             aria-label={t.ocr.close}
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -379,16 +384,19 @@ export function OcrScannerModal({
 
         {/* Scrollable Body */}
         <div className="p-5 space-y-4 overflow-y-auto flex-1">
-          {/* Job + Month Reference */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-[#9CA3AF] mb-1.5">
+              <label
+                htmlFor="ocr-job-select"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+              >
                 {t.ocr.workplaceSelect}
               </label>
               <select
+                id="ocr-job-select"
                 value={selectedJobId}
                 onChange={(e) => setSelectedJobId(e.target.value)}
-                className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13] text-slate-900 dark:text-[#F3F4F6] focus:outline-none focus:ring-2 focus:ring-[#2979FF]"
+                className="w-full min-h-[44px] px-3.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
               >
                 {jobs.map((j) => (
                   <option key={j.id} value={j.id}>
@@ -400,36 +408,37 @@ export function OcrScannerModal({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-[#9CA3AF] mb-1.5">
+              <label
+                htmlFor="ocr-month-input"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+              >
                 {t.ocr.refMonthLabel}
               </label>
-              <div className="relative">
-                <Calendar className="w-4 h-4 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="month"
-                  value={refMonth}
-                  onChange={(e) => setRefMonth(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13] text-slate-900 dark:text-[#F3F4F6] focus:outline-none focus:ring-2 focus:ring-[#2979FF]"
-                />
-              </div>
+              <input
+                id="ocr-month-input"
+                type="month"
+                value={refMonth}
+                onChange={(e) => setRefMonth(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
+              />
             </div>
           </div>
 
           {!activeJob && (
-            <div className="grid grid-cols-3 gap-2.5 p-3.5 rounded-2xl bg-slate-100 dark:bg-[#1C222D] border border-slate-200 dark:border-[#1F2733]">
-              <div className="col-span-3 sm:col-span-1">
-                <label className="block text-[11px] text-slate-500 dark:text-[#9CA3AF] mb-1">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
                   {t.ocr.customName}
                 </label>
                 <input
                   type="text"
                   value={customJobName}
                   onChange={(e) => setCustomJobName(e.target.value)}
-                  className="w-full px-2.5 py-2 text-xs rounded-lg bg-white dark:bg-[#0B0E13] border border-slate-200 dark:border-[#1F2733]"
+                  className="w-full min-h-[40px] px-3 text-sm rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-500 dark:text-[#9CA3AF] mb-1">
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
                   {t.ocr.customRate}
                 </label>
                 <input
@@ -437,11 +446,11 @@ export function OcrScannerModal({
                   step="0.01"
                   value={customHourlyRate}
                   onChange={(e) => setCustomHourlyRate(e.target.value)}
-                  className="w-full px-2.5 py-2 text-xs font-mono rounded-lg bg-white dark:bg-[#0B0E13] border border-slate-200 dark:border-[#1F2733]"
+                  className="w-full min-h-[40px] px-3 text-sm font-mono rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-500 dark:text-[#9CA3AF] mb-1">
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
                   {t.ocr.customBreak}
                 </label>
                 <div className="flex items-center gap-2">
@@ -449,21 +458,21 @@ export function OcrScannerModal({
                     type="number"
                     value={customBreakMinutes}
                     onChange={(e) => setCustomBreakMinutes(e.target.value)}
-                    className="w-full px-2.5 py-2 text-xs font-mono rounded-lg bg-white dark:bg-[#0B0E13] border border-slate-200 dark:border-[#1F2733]"
+                    className="w-full min-h-[40px] px-3 text-sm font-mono rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
                   />
                   <input
                     type="checkbox"
                     checked={customUnpaidBreak}
                     onChange={(e) => setCustomUnpaidBreak(e.target.checked)}
                     title={t.ocr.customUnpaid}
-                    className="accent-[#2979FF] w-4 h-4 shrink-0"
+                    aria-label={t.ocr.customUnpaid}
+                    className="accent-sky-700 w-4 h-4 shrink-0"
                   />
                 </div>
               </div>
             </div>
           )}
 
-          {/* Upload Zone */}
           <input
             ref={fileInputRef}
             type="file"
@@ -480,35 +489,25 @@ export function OcrScannerModal({
             type="button"
             disabled={isScanning}
             onClick={() => fileInputRef.current?.click()}
-            className="w-full p-5 rounded-2xl border-2 border-dashed border-[#2979FF]/50 bg-[#132D5E]/20 hover:bg-[#132D5E]/35 transition-colors flex flex-col items-center justify-center gap-2 text-center cursor-pointer disabled:opacity-60"
+            className="w-full p-6 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 hover:border-sky-600 dark:hover:border-sky-400 transition-colors flex flex-col items-center justify-center gap-2 text-center cursor-pointer disabled:opacity-60"
           >
             {isScanning ? (
               <>
-                <Loader2 className="w-7 h-7 text-[#60A5FA] animate-spin" />
-                <span className="text-sm font-semibold text-[#F3F4F6]">
+                <Loader2 className="w-6 h-6 text-sky-700 dark:text-sky-400 animate-spin" />
+                <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   {t.ocr.readingAi}
                 </span>
-                <span className="text-xs text-[#9CA3AF]">
-                  {t.ocr.filteringFor.replace(
-                    '{name}',
-                    workerName ||
-                      (lang === 'en'
-                        ? 'all workers'
-                        : lang === 'es'
-                        ? 'todos los trabajadores'
-                        : 'todos os colaboradores')
-                  )}
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {t.ocr.filteringFor.replace('{name}', workerName || t.ocr.allWorkers)}
                 </span>
               </>
             ) : (
               <>
-                <div className="w-10 h-10 rounded-xl bg-[#132D5E] text-[#60A5FA] flex items-center justify-center">
-                  <Upload className="w-5 h-5" />
-                </div>
-                <span className="text-sm font-semibold text-slate-900 dark:text-[#F3F4F6]">
+                <Upload className="w-6 h-6 text-sky-700 dark:text-sky-400" />
+                <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   {scannedShifts.length > 0 ? t.ocr.uploadAgain : t.ocr.uploadIdle}
                 </span>
-                <span className="text-xs text-slate-500 dark:text-[#9CA3AF]">
+                <span className="text-xs text-slate-500 dark:text-slate-400">
                   {t.ocr.uploadHelp}
                 </span>
               </>
@@ -516,10 +515,10 @@ export function OcrScannerModal({
           </button>
 
           {previewUrl && (
-            <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-[#1F2733] bg-black/40 max-h-48 flex items-center justify-center">
+            <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 max-h-48 flex items-center justify-center">
               <img
                 src={previewUrl}
-                alt="Prévia da escala enviada"
+                alt={t.ocr.modalTitle}
                 className="max-h-48 w-auto object-contain"
               />
             </div>
@@ -528,7 +527,7 @@ export function OcrScannerModal({
           {errorMsg && (
             <div
               role="alert"
-              className="p-3.5 rounded-xl bg-[#3B181C] border border-[#F87171]/40 text-xs text-[#F87171] flex items-start gap-2"
+              className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300 flex items-start gap-2"
             >
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{errorMsg}</span>
@@ -536,10 +535,10 @@ export function OcrScannerModal({
           )}
 
           {warnings.length > 0 && (
-            <div className="p-3.5 rounded-xl bg-[#3B2A0C] border border-[#FBBF24]/40 text-xs text-[#FBBF24] space-y-1">
+            <div className="p-3.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200 space-y-1">
               {warnings.map((w, idx) => (
                 <p key={idx} className="flex items-start gap-2">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-slate-500" />
                   <span>{w}</span>
                 </p>
               ))}
@@ -549,18 +548,15 @@ export function OcrScannerModal({
           {/* Review Scanned Shifts */}
           {scannedShifts.length > 0 && (
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <FileImage className="w-4 h-4 text-[#34D399]" />
-                  <span className="text-xs font-bold text-slate-900 dark:text-[#F3F4F6]">
-                    {t.ocr.shiftsFound.replace('{count}', String(scannedShifts.length))}
-                    {detectedLocation ? ` · ${detectedLocation}` : ''}
-                  </span>
-                </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  {t.ocr.shiftsFound.replace('{count}', String(scannedShifts.length))}
+                  {detectedLocation ? ` · ${detectedLocation}` : ''}
+                </span>
                 <button
                   type="button"
                   onClick={toggleSelectAll}
-                  className="text-xs font-semibold text-[#60A5FA] hover:underline cursor-pointer"
+                  className="text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline cursor-pointer"
                 >
                   {selectedCount === scannedShifts.length ? t.ocr.deselectAll : t.ocr.selectAll}
                 </button>
@@ -568,7 +564,9 @@ export function OcrScannerModal({
 
               <div className="space-y-2">
                 {scannedShifts.map((row) => {
-                  const shiftRate = activeJob ? getJobRateForDate(activeJob, row.date) : effectiveRate;
+                  const shiftRate = activeJob
+                    ? getJobRateForDate(activeJob, row.date)
+                    : effectiveRate;
                   const preview = computeShiftMetrics({
                     date: row.date,
                     startTime: row.startTime,
@@ -579,55 +577,54 @@ export function OcrScannerModal({
                     tips: 0,
                   });
                   const isSun = isSunday(row.date);
+                  const isDup = existingKeys.has(`${row.date}|${row.startTime}|${row.endTime}`);
+
                   return (
                     <div
                       key={row.tempId}
-                      className={`p-3 rounded-2xl border transition-colors space-y-2 ${
+                      className={`p-3.5 rounded-xl border transition-colors space-y-2.5 ${
                         row.selected
-                          ? 'bg-slate-50 dark:bg-[#1C222D] border-[#2979FF]/50'
-                          : 'bg-slate-100/50 dark:bg-[#0B0E13] border-slate-200 dark:border-[#1F2733] opacity-60'
+                          ? 'bg-white dark:bg-slate-900 border-sky-600/50 dark:border-sky-400/50'
+                          : 'bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 opacity-60'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <button
                           type="button"
                           onClick={() => updateRow(row.tempId, { selected: !row.selected })}
-                          className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-[#F3F4F6] cursor-pointer"
+                          className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100 cursor-pointer"
                         >
                           {row.selected ? (
-                            <CheckSquare className="w-4 h-4 text-[#2979FF]" />
+                            <CheckSquare className="w-4 h-4 text-sky-700 dark:text-sky-400" />
                           ) : (
-                            <Square className="w-4 h-4 text-[#9CA3AF]" />
+                            <Square className="w-4 h-4 text-slate-400" />
                           )}
                           <span>{t.ocr.includeShift}</span>
-                          {isSun && typeof activeJob?.sundayRate === 'number' && activeJob.sundayRate > 0 && (
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-[#132D5E] text-[#60A5FA] border border-[#2979FF]/40">
-                              {t.ocr.sundayRateBadge.replace('{rate}', formatMoney(activeJob.sundayRate, currency))}
+                          {isSun &&
+                            typeof activeJob?.sundayRate === 'number' &&
+                            activeJob.sundayRate > 0 && (
+                              <span className="text-[11px] font-mono text-sky-700 dark:text-sky-400">
+                                ·{' '}
+                                {t.ocr.sundayRateBadge.replace(
+                                  '{rate}',
+                                  formatMoney(activeJob.sundayRate, currency)
+                                )}
+                              </span>
+                            )}
+                          {isDup && (
+                            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              · {t.ocr.alreadyExists}
                             </span>
                           )}
                         </button>
 
-                        <div className="flex items-center gap-2">
-                          {existingKeys.has(`${row.date}|${row.startTime}|${row.endTime}`) && (
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#132D5E] text-[#60A5FA]">
-                              {t.ocr.alreadyExists}
-                            </span>
-                          )}
-                          <span className="font-mono text-xs font-semibold tabular-nums text-[#34D399]">
-                            {formatDurationHM(preview.paidMinutes)} · {formatMoney(preview.totalPay, currency)}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
-                              row.confidence === 'alta'
-                                ? 'bg-[#0F3529] text-[#34D399]'
-                                : row.confidence === 'media'
-                                ? 'bg-[#3B2A0C] text-[#FBBF24]'
-                                : 'bg-[#3B181C] text-[#F87171]'
-                            }`}
-                          >
-                            {row.confidence}
-                          </span>
-                        </div>
+                        <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                          {formatDurationHM(preview.paidMinutes)} ·{' '}
+                          <strong className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                            {formatMoney(preview.totalPay, currency)}
+                          </strong>{' '}
+                          · <span className="font-sans">{confidenceLabel(row.confidence)}</span>
+                        </span>
                       </div>
 
                       <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
@@ -635,26 +632,26 @@ export function OcrScannerModal({
                           type="date"
                           value={row.date}
                           onChange={(e) => updateRow(row.tempId, { date: e.target.value })}
-                          className="px-2 py-1.5 text-xs font-mono rounded-lg bg-white dark:bg-[#0B0E13] border border-slate-200 dark:border-[#1F2733]"
+                          className="min-h-[38px] px-2 text-xs font-mono rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
                         />
                         <input
                           type="time"
                           value={row.startTime}
                           onChange={(e) => updateRow(row.tempId, { startTime: e.target.value })}
-                          className="px-2 py-1.5 text-xs font-mono rounded-lg bg-white dark:bg-[#0B0E13] border border-slate-200 dark:border-[#1F2733]"
+                          className="min-h-[38px] px-2 text-xs font-mono rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
                         />
                         <input
                           type="time"
                           value={row.endTime}
                           onChange={(e) => updateRow(row.tempId, { endTime: e.target.value })}
-                          className="px-2 py-1.5 text-xs font-mono rounded-lg bg-white dark:bg-[#0B0E13] border border-slate-200 dark:border-[#1F2733]"
+                          className="min-h-[38px] px-2 text-xs font-mono rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
                         />
                         <input
                           type="text"
                           value={row.notes}
-                          placeholder={lang === 'en' ? 'Notes...' : lang === 'es' ? 'Observación...' : 'Observação...'}
+                          placeholder={t.ocr.notesPlaceholder}
                           onChange={(e) => updateRow(row.tempId, { notes: e.target.value })}
-                          className="col-span-3 sm:col-span-1 px-2 py-1.5 text-xs rounded-lg bg-white dark:bg-[#0B0E13] border border-slate-200 dark:border-[#1F2733]"
+                          className="col-span-3 sm:col-span-1 min-h-[38px] px-2.5 text-xs rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
                         />
                       </div>
                     </div>
@@ -666,17 +663,19 @@ export function OcrScannerModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-slate-200 dark:border-[#1F2733] flex items-center justify-between gap-3 shrink-0 bg-slate-50 dark:bg-[#0B0E13]">
-          <span className="text-xs text-slate-500 dark:text-[#9CA3AF]">
+        <div className="px-5 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between gap-3 shrink-0">
+          <span className="text-xs text-slate-500 dark:text-slate-400">
             {scannedShifts.length > 0
-              ? t.ocr.selectedForJob.replace('{count}', String(selectedCount)).replace('{job}', effectiveJobName)
-              : (lang === 'en' ? 'Upload a photo to extract' : lang === 'es' ? 'Sube una foto para extraer' : 'Envie uma foto para extrair')}
+              ? t.ocr.selectedForJob
+                  .replace('{count}', String(selectedCount))
+                  .replace('{job}', effectiveJobName)
+              : t.ocr.uploadHintFooter}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[42px] px-4 py-2 text-xs font-semibold text-slate-600 dark:text-[#9CA3AF] hover:bg-slate-200 dark:hover:bg-[#1C222D] rounded-xl cursor-pointer"
+              className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
             >
               {t.ocr.close}
             </button>
@@ -685,10 +684,14 @@ export function OcrScannerModal({
                 type="button"
                 disabled={isImporting || selectedCount === 0}
                 onClick={handleImport}
-                className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-[#2979FF] hover:bg-[#1E66E5] text-white disabled:opacity-50 cursor-pointer"
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-4 rounded-xl bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
               >
                 <Check className="w-4 h-4" />
-                {isImporting ? t.ocr.alreadyImporting : t.ocr.importShiftsBtn.replace('{count}', String(selectedCount))}
+                <span>
+                  {isImporting
+                    ? t.ocr.alreadyImporting
+                    : t.ocr.importShiftsBtn.replace('{count}', String(selectedCount))}
+                </span>
               </button>
             )}
           </div>

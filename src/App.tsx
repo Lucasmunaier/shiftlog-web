@@ -6,8 +6,8 @@ import {
   ChevronDown,
   Clock,
   FileBarChart2,
+  Home,
   Plus,
-  ScanText,
   Settings,
   WifiOff,
 } from 'lucide-react';
@@ -27,8 +27,7 @@ import {
   updateShift,
   updateUserPreferences,
 } from './lib/shiftService';
-import { getFirstName, getTodayIso, MONTH_NAMES_LOWER_PT } from './lib/dateUtils';
-import { exportShiftsToPDF } from './lib/exportReports';
+import { getFirstName, getTodayIso } from './lib/dateUtils';
 import { getTranslations } from './lib/i18n';
 import {
   AppTab,
@@ -45,7 +44,7 @@ import { useOnlineStatus } from './hooks/usePWAInstall';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthScreen } from './components/AuthScreen';
 import { OnboardingScreen } from './components/OnboardingScreen';
-import { PWAInstallButton } from './components/PWAInstallButton';
+import { HomeView } from './components/HomeView';
 import { CalendarView } from './components/CalendarView';
 import { ClockView } from './components/ClockView';
 import { JobsView } from './components/JobsView';
@@ -64,7 +63,7 @@ function ShiftLogApp() {
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<AppTab>('calendar');
+  const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [selectedJobFilter, setSelectedJobFilter] = useState<string>('all');
   const [currentYear, setCurrentYear] = useState(now.getFullYear());
   const [currentMonth, setCurrentMonth] = useState(now.getMonth());
@@ -93,7 +92,6 @@ function ShiftLogApp() {
     testConnection();
   }, []);
 
-  // Close dropdown menus when clicking outside
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
       if (jobMenuRef.current && !jobMenuRef.current.contains(e.target as Node)) {
@@ -104,10 +102,14 @@ function ShiftLogApp() {
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
 
-  // Theme sync (default dark)
+  // Theme sync (default calm light theme)
   useEffect(() => {
-    const theme: ThemeMode = userProfile?.theme ?? 'dark';
+    const theme: ThemeMode = userProfile?.theme ?? 'light';
     document.documentElement.classList.toggle('dark', theme === 'dark');
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#020617' : '#f8fafc');
+    }
   }, [userProfile?.theme]);
 
   // Auth listener
@@ -172,12 +174,18 @@ function ShiftLogApp() {
     };
   }, [authReady, uid]);
 
-  // Keep selectedJobFilter valid when jobs change
   useEffect(() => {
     if (selectedJobFilter !== 'all' && !jobs.some((j) => j.id === selectedJobFilter)) {
       setSelectedJobFilter('all');
     }
   }, [jobs, selectedJobFilter]);
+
+  const currentLanguage: LanguageCode =
+    userProfile?.language ||
+    (typeof window !== 'undefined'
+      ? ((localStorage.getItem('shiftlog_lang') as LanguageCode) || 'pt')
+      : 'pt');
+  const t = getTranslations(currentLanguage);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -192,11 +200,7 @@ function ShiftLogApp() {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setAuthError(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível concluir o login com o Google.'
-      );
+      setAuthError(err instanceof Error ? err.message : t.toasts.signInError);
     } finally {
       setIsSigningIn(false);
     }
@@ -221,7 +225,7 @@ function ShiftLogApp() {
       currency: data.currency,
       onboardingCompleted: true,
     });
-    showToast('Configuração concluída! Bem-vindo ao ShiftLog.');
+    showToast(t.toasts.onboardingDone);
   };
 
   const handlePrevMonth = () => {
@@ -256,16 +260,16 @@ function ShiftLogApp() {
     if (!uid) return;
     if (existingId) {
       await updateShift(existingId, input);
-      showToast('Turno atualizado.');
+      showToast(t.toasts.shiftUpdated);
     } else {
       await createShift(uid, input);
-      showToast('Turno adicionado.');
+      showToast(t.toasts.shiftCreated);
     }
   };
 
   const handleDeleteShift = async (id: string) => {
     await deleteShift(id);
-    showToast('Turno excluído.');
+    showToast(t.toasts.shiftDeleted);
   };
 
   const handleImportOcrShifts = async (inputs: ShiftInput[]): Promise<number> => {
@@ -287,16 +291,15 @@ function ShiftLogApp() {
         setSelectedJobFilter(importedJobId || 'all');
       }
     }
-    showToast(`${count} turno(s) importado(s) da escala.`);
+    showToast(t.toasts.ocrImported.replace('{count}', String(count)));
     setActiveTab('calendar');
     return count;
   };
 
-
   if (!authReady || (user && !userProfile)) {
     return (
-      <div className="min-h-screen bg-[#0B0E13] text-[#F3F4F6] flex items-center justify-center">
-        <div className="text-sm font-medium text-[#9CA3AF]">Carregando ShiftLog...</div>
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-500 dark:text-slate-400 flex items-center justify-center">
+        <div className="text-sm font-medium">{t.common.loading}</div>
       </div>
     );
   }
@@ -307,6 +310,7 @@ function ShiftLogApp() {
         onSignIn={handleSignIn}
         isSigningIn={isSigningIn}
         authError={authError}
+        lang={currentLanguage}
       />
     );
   }
@@ -318,6 +322,7 @@ function ShiftLogApp() {
           userProfile.workerName ||
           getFirstName(userProfile.displayName || user.displayName || '')
         }
+        lang={currentLanguage}
         onComplete={handleCompleteOnboarding}
       />
     );
@@ -325,110 +330,98 @@ function ShiftLogApp() {
 
   const profile = userProfile!;
   const currency = profile.currency || 'EUR';
-  const currentLanguage: LanguageCode =
-    profile.language ||
-    (typeof window !== 'undefined'
-      ? (localStorage.getItem('shiftlog_lang') as LanguageCode)
-      : 'pt') ||
-    'pt';
-  const t = getTranslations(currentLanguage);
   const monthKey = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
 
-  const navItems: Array<{ key: AppTab; label: string; icon: typeof Clock }> = [
-    { key: 'clock', label: t.tabs.clock, icon: Clock },
-    { key: 'jobs', label: t.tabs.jobs, icon: Briefcase },
+  // Exactly 5 calm main navigation items; Settings lives in top bar gear icon
+  const navItems: Array<{ key: AppTab; label: string; icon: typeof Home }> = [
+    { key: 'home', label: t.tabs.home, icon: Home },
     { key: 'calendar', label: t.tabs.calendar, icon: CalendarDays },
+    { key: 'clock', label: t.tabs.clock, icon: Clock },
     { key: 'report', label: t.tabs.report, icon: FileBarChart2 },
-    { key: 'settings', label: t.tabs.settings, icon: Settings },
+    { key: 'jobs', label: t.tabs.jobs, icon: Briefcase },
   ];
 
   const badgeInitials = activeFilterJob?.initials ?? (currentLanguage === 'en' ? 'ALL' : 'TD');
-  const badgeColor = activeFilterJob?.color ?? '#2979FF';
+  const badgeColor = activeFilterJob?.color ?? '#0369a1';
   const badgeTitle = activeFilterJob?.name ?? t.topBar.allJobs;
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#0B0E13] text-slate-900 dark:text-[#F3F4F6] flex">
-      {/* Desktop Navigation Rail (>= 640px) */}
-      <aside className="hidden sm:flex sticky top-0 h-screen w-20 lg:w-56 shrink-0 flex-col justify-between bg-white dark:bg-[#141922] border-r border-slate-200 dark:border-[#1F2733] p-3">
-        <div className="space-y-6">
-          <div className="flex items-center justify-center lg:justify-start gap-2.5 px-2 pt-2">
-            <div className="w-9 h-9 rounded-xl bg-[#132D5E] border border-[#2979FF]/40 flex items-center justify-center shrink-0">
-              <img src="/icon.svg" alt="ShiftLog" className="w-6 h-6" />
-            </div>
-            <span className="hidden lg:inline text-base font-bold tracking-tight text-slate-900 dark:text-[#F3F4F6]">
-              ShiftLog
-            </span>
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex">
+      {/* Desktop Sidebar (>= 640px) */}
+      <aside className="hidden sm:flex sticky top-0 h-screen w-20 lg:w-60 shrink-0 flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 px-3 py-5">
+        <div className="flex items-center justify-center lg:justify-start gap-2.5 px-2 mb-8">
+          <div className="w-9 h-9 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0">
+            <img src="/icon.svg" alt="ShiftLog" className="w-5 h-5" />
           </div>
-
-          <nav className="space-y-1.5" aria-label="Navegação principal">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => setActiveTab(item.key)}
-                  className={`w-full min-h-[44px] flex items-center justify-center lg:justify-start gap-3 px-3 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[#132D5E] text-[#60A5FA]'
-                      : 'text-slate-500 dark:text-[#9CA3AF] hover:bg-slate-100 dark:hover:bg-[#1C222D] hover:text-slate-900 dark:hover:text-[#F3F4F6]'
-                  }`}
-                >
-                  <Icon className="w-5 h-5 shrink-0" />
-                  <span className="hidden lg:inline">{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+          <span className="hidden lg:inline text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            ShiftLog
+          </span>
         </div>
 
-        <div className="hidden lg:block px-2 pb-2">
-          <PWAInstallButton compact />
-        </div>
+        <nav className="space-y-1 flex-1" aria-label={t.common.primaryNavLabel}>
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setActiveTab(item.key)}
+                className={`w-full min-h-[44px] flex items-center justify-center lg:justify-start gap-3 px-3 rounded-xl text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 font-semibold'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                <Icon className="w-5 h-5 shrink-0" />
+                <span className="hidden lg:inline">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
       </aside>
 
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* TopBar (HoursLog Style) */}
-        <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-[#0B0E13]/95 backdrop-blur-xs border-b border-slate-200 dark:border-[#1F2733] px-4 sm:px-6 flex items-center justify-between gap-3">
-          {/* Left: Job Badge + Dropdown */}
+        {/* Clean Single-Row Top Bar: Job Filter (left) + Single Settings Gear (right) */}
+        <header className="sticky top-0 z-30 h-16 bg-slate-50/90 dark:bg-slate-950/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
+          {/* Job Filter Dropdown */}
           <div className="relative" ref={jobMenuRef}>
             <button
               type="button"
               onClick={() => setJobMenuOpen((o) => !o)}
-              className="flex items-center gap-2.5 min-h-[42px] px-2.5 py-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-[#141922] transition-colors cursor-pointer"
+              className="flex items-center gap-2.5 min-h-[44px] px-2.5 rounded-xl hover:bg-slate-200/60 dark:hover:bg-slate-800/80 transition-colors cursor-pointer"
             >
               <span
-                className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0"
+                className="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0"
                 style={{ backgroundColor: badgeColor }}
               >
                 {badgeInitials}
               </span>
-              <span className="text-sm font-bold text-slate-900 dark:text-[#F3F4F6] truncate max-w-[140px] sm:max-w-[220px]">
+              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate max-w-[160px] sm:max-w-[260px]">
                 {badgeTitle}
               </span>
-              <ChevronDown className="w-4 h-4 text-slate-500 dark:text-[#9CA3AF] shrink-0" />
+              <ChevronDown className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
             </button>
 
             {jobMenuOpen && (
-              <div className="absolute left-0 mt-1.5 w-64 rounded-2xl bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] shadow-2xl p-1.5 z-50 space-y-1">
+              <div className="absolute left-0 mt-1.5 w-64 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg p-1.5 z-50 space-y-0.5">
                 <button
                   type="button"
                   onClick={() => {
                     setSelectedJobFilter('all');
                     setJobMenuOpen(false);
                   }}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                  className={`w-full min-h-[40px] flex items-center gap-2.5 px-3 rounded-xl text-xs font-semibold cursor-pointer ${
                     selectedJobFilter === 'all'
-                      ? 'bg-[#132D5E] text-[#60A5FA]'
-                      : 'text-slate-700 dark:text-[#F3F4F6] hover:bg-slate-100 dark:hover:bg-[#1C222D]'
+                      ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  <span className="w-6 h-6 rounded-full bg-[#2979FF] text-white text-[10px] font-bold flex items-center justify-center">
+                  <span className="w-6 h-6 rounded-full bg-sky-700 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
                     {currentLanguage === 'en' ? 'ALL' : 'TD'}
                   </span>
-                  <span>{t.topBar.allJobs}</span>
+                  <span className="truncate">{t.topBar.allJobs}</span>
                 </button>
 
                 {jobs.map((j) => (
@@ -439,10 +432,10 @@ function ShiftLogApp() {
                       setSelectedJobFilter(j.id);
                       setJobMenuOpen(false);
                     }}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                    className={`w-full min-h-[40px] flex items-center gap-2.5 px-3 rounded-xl text-xs font-semibold cursor-pointer ${
                       selectedJobFilter === j.id
-                        ? 'bg-[#132D5E] text-[#60A5FA]'
-                        : 'text-slate-700 dark:text-[#F3F4F6] hover:bg-slate-100 dark:hover:bg-[#1C222D]'
+                        ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                     }`}
                   >
                     <span
@@ -455,7 +448,7 @@ function ShiftLogApp() {
                   </button>
                 ))}
 
-                <div className="pt-1 border-t border-slate-100 dark:border-[#1F2733]">
+                <div className="pt-1 mt-1 border-t border-slate-100 dark:border-slate-800">
                   <button
                     type="button"
                     onClick={() => {
@@ -463,67 +456,76 @@ function ShiftLogApp() {
                       setActiveTab('jobs');
                       setOpenCreateJobSignal((n) => n + 1);
                     }}
-                    className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold text-[#60A5FA] hover:bg-[#132D5E]/40 cursor-pointer"
+                    className="w-full min-h-[40px] flex items-center gap-2 px-3 rounded-xl text-xs font-semibold text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-950/40 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
-                    {t.topBar.addNewJob}
+                    <span>{t.topBar.addNewJob}</span>
                   </button>
                 </div>
               </div>
             )}
           </div>
 
-          {/* Right: PWA Install + OCR Scanner */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <div className="sm:hidden">
-              <PWAInstallButton compact />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setOcrModalOpen(true)}
-              title={t.topBar.scanRoster}
-              aria-label={t.topBar.scanRoster}
-              className="min-h-[40px] px-3 rounded-xl bg-[#132D5E] border border-[#2979FF]/40 text-[#60A5FA] hover:bg-[#2979FF] hover:text-white inline-flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer"
-            >
-              <ScanText className="w-4 h-4" />
-              <span className="hidden xs:inline">OCR</span>
-            </button>
-          </div>
+          {/* Single Settings Gear Icon */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('settings')}
+            aria-label={t.topBar.settingsAria}
+            title={t.tabs.settings}
+            className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+              activeTab === 'settings'
+                ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/80'
+            }`}
+          >
+            <Settings className="w-5 h-5" />
+          </button>
         </header>
 
         {/* Main Content */}
-        <main className="flex-1 w-full max-w-4xl mx-auto p-4 sm:p-6">
+        <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 sm:pb-10">
           {!isOnline && (
-            <div className="mb-4 px-4 py-2.5 rounded-xl bg-[#3B2A0C] border border-[#FBBF24]/40 text-xs text-[#FBBF24] flex items-center gap-2">
-              <WifiOff className="w-4 h-4 shrink-0" />
-              <span>
-                {currentLanguage === 'en'
-                  ? 'Offline mode — shifts saved locally will sync when reconnected.'
-                  : currentLanguage === 'es'
-                  ? 'Modo sin conexión — los turnos guardados localmente se sincronizarán al reconectar.'
-                  : 'Modo offline — turnos salvos localmente serão sincronizados ao reconectar.'}
-              </span>
+            <div className="mb-5 px-4 py-3 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 flex items-center gap-2">
+              <WifiOff className="w-4 h-4 shrink-0 text-slate-500" />
+              <span>{t.common.offlineBanner}</span>
             </div>
           )}
 
           {toastMessage && (
             <div
               role="status"
-              className="mb-4 px-4 py-2.5 rounded-xl bg-[#0F3529] border border-[#34D399]/40 text-xs font-semibold text-[#34D399]"
+              className="mb-5 px-4 py-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900/60 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
             >
               {toastMessage}
             </div>
           )}
 
           {isDataLoading && shifts.length === 0 ? (
-            <div className="py-12 text-center text-xs text-slate-500 dark:text-[#9CA3AF]">
-              {currentLanguage === 'en'
-                ? 'Syncing shifts...'
-                : 'Sincronizando turnos...'}
+            <div className="py-16 text-center text-sm text-slate-500 dark:text-slate-400">
+              {t.common.syncing}
             </div>
           ) : (
             <>
+              {activeTab === 'home' && (
+                <HomeView
+                  profile={profile}
+                  jobs={jobs}
+                  shifts={filteredShifts}
+                  currency={currency}
+                  lang={currentLanguage}
+                  onGoToClock={() => setActiveTab('clock')}
+                  onGoToCalendar={() => setActiveTab('calendar')}
+                  onGoToReport={() => setActiveTab('report')}
+                  onGoToJobs={() => setActiveTab('jobs')}
+                  onAddShift={(isoDate) => {
+                    setEditingShift(null);
+                    setShiftModalDate(isoDate);
+                    setShiftModalOpen(true);
+                  }}
+                  onOpenOcr={() => setOcrModalOpen(true)}
+                />
+              )}
+
               {activeTab === 'calendar' && (
                 <CalendarView
                   year={currentYear}
@@ -543,6 +545,7 @@ function ShiftLogApp() {
                     setShiftModalDate(shift.date);
                     setShiftModalOpen(true);
                   }}
+                  onOpenOcr={() => setOcrModalOpen(true)}
                 />
               )}
 
@@ -558,37 +561,13 @@ function ShiftLogApp() {
                   }}
                   onSaveShift={async (input) => {
                     await createShift(uid!, input);
-                    showToast('Turno do ponto salvo com sucesso.');
+                    showToast(t.toasts.clockShiftSaved);
                   }}
                   onDeleteShift={handleDeleteShift}
-                  onOpenOcr={() => setOcrModalOpen(true)}
                   onEditShift={(shift) => {
                     setEditingShift(shift);
                     setShiftModalDate(shift.date);
                     setShiftModalOpen(true);
-                  }}
-                />
-              )}
-
-              {activeTab === 'jobs' && (
-                <JobsView
-                  jobs={jobs}
-                  shifts={shifts}
-                  currency={currency}
-                  lang={currentLanguage}
-                  openCreateSignal={openCreateJobSignal}
-                  onCreateJob={async (input) => {
-                    const id = await createJob(uid!, input);
-                    showToast('Local cadastrado.');
-                    return id;
-                  }}
-                  onUpdateJob={async (id, input) => {
-                    await updateJob(id, input);
-                    showToast('Local atualizado.');
-                  }}
-                  onDeleteJob={async (id) => {
-                    await deleteJob(id);
-                    showToast('Local removido.');
                   }}
                 />
               )}
@@ -606,12 +585,35 @@ function ShiftLogApp() {
                 />
               )}
 
+              {activeTab === 'jobs' && (
+                <JobsView
+                  jobs={jobs}
+                  shifts={shifts}
+                  currency={currency}
+                  lang={currentLanguage}
+                  openCreateSignal={openCreateJobSignal}
+                  onCreateJob={async (input) => {
+                    const id = await createJob(uid!, input);
+                    showToast(t.toasts.jobCreated);
+                    return id;
+                  }}
+                  onUpdateJob={async (id, input) => {
+                    await updateJob(id, input);
+                    showToast(t.toasts.jobUpdated);
+                  }}
+                  onDeleteJob={async (id) => {
+                    await deleteJob(id);
+                    showToast(t.toasts.jobDeleted);
+                  }}
+                />
+              )}
+
               {activeTab === 'settings' && (
                 <SettingsView
                   profile={profile}
                   onUpdatePreferences={async (updates) => {
                     await updateUserPreferences(uid!, updates);
-                    showToast('Preferências atualizadas.');
+                    showToast(t.toasts.prefsUpdated);
                   }}
                   onSignOut={handleSignOut}
                 />
@@ -621,10 +623,10 @@ function ShiftLogApp() {
         </main>
       </div>
 
-      {/* Mobile Bottom 5-Tab Navigation (< 640px) */}
+      {/* Mobile Bottom Navigation (< 640px) */}
       <nav
-        aria-label="Navegação inferior"
-        className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#141922]/95 backdrop-blur-md border-t border-slate-200 dark:border-[#1F2733] pb-safe"
+        aria-label={t.common.bottomNavLabel}
+        className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
       >
         <div className="grid grid-cols-5 h-16">
           {navItems.map((item) => {
@@ -635,14 +637,14 @@ function ShiftLogApp() {
                 key={item.key}
                 type="button"
                 onClick={() => setActiveTab(item.key)}
-                className={`flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors cursor-pointer ${
+                className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors cursor-pointer ${
                   active
-                    ? 'text-[#2979FF]'
-                    : 'text-slate-500 dark:text-[#9CA3AF]'
+                    ? 'text-sky-700 dark:text-sky-400 font-semibold'
+                    : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 <Icon className="w-5 h-5" />
-                <span>{item.label}</span>
+                <span className="truncate max-w-full px-0.5">{item.label}</span>
               </button>
             );
           })}

@@ -77,7 +77,7 @@ function normalizeUserProfile(uid: string, raw: Record<string, unknown>, fallbac
   const currency: CurrencyCode = rawCurrency in CURRENCY_MAP ? rawCurrency : 'EUR';
   const rawLang = String(raw.language ?? (typeof window !== 'undefined' ? localStorage.getItem('shiftlog_lang') : 'pt')) as LanguageCode;
   const language: LanguageCode = rawLang === 'en' || rawLang === 'es' ? rawLang : 'pt';
-  const theme: ThemeMode = raw.theme === 'light' ? 'light' : 'dark';
+  const theme: ThemeMode = raw.theme === 'dark' ? 'dark' : 'light';
   const activeClockJobId =
     typeof raw.activeClockJobId === 'string' && SCHEMA_LIMITS.ID_PATTERN.test(raw.activeClockJobId)
       ? raw.activeClockJobId.slice(0, 128)
@@ -230,7 +230,7 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
       currency: 'EUR',
       language: lang,
       onboardingCompleted: false,
-      theme: 'dark',
+      theme: 'light',
       activeClockJobId: '',
       activeClockStartMillis: 0,
       activeClockBreakMinutes: 0,

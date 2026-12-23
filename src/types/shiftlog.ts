@@ -1,7 +1,7 @@
 export type CurrencyCode = 'EUR' | 'GBP' | 'USD' | 'BRL' | 'AUD' | 'CAD';
 export type ThemeMode = 'dark' | 'light';
 export type ShiftSource = 'manual' | 'clock' | 'ocr';
-export type AppTab = 'clock' | 'jobs' | 'calendar' | 'report' | 'settings';
+export type AppTab = 'home' | 'calendar' | 'clock' | 'report' | 'jobs' | 'settings';
 
 export interface CurrencyConfig {
   code: CurrencyCode;

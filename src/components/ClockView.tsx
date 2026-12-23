@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Coffee,
   Play,
-  ScanText,
   Square,
   Trash2,
   X,
@@ -17,11 +16,11 @@ import {
   UserProfile,
 } from '../types/shiftlog';
 import {
-  computeShiftMetrics,
-  formatDateBR,
   formatDurationHM,
   formatMoney,
+  formatShiftDateWorkLog,
   formatTimerHMS,
+  getJobInitials,
   getJobRateForDate,
   isSunday,
   toIsoDate,
@@ -42,11 +41,8 @@ interface ClockViewProps {
   }) => Promise<void>;
   onSaveShift: (input: ShiftInput) => Promise<void>;
   onDeleteShift: (id: string) => Promise<void>;
-  onOpenOcr: () => void;
   onEditShift: (shift: Shift) => void;
 }
-
-const TIP_CHIPS = [5, 10, 20, 30];
 
 export function ClockView({
   profile,
@@ -57,71 +53,52 @@ export function ClockView({
   onUpdateClockState,
   onSaveShift,
   onDeleteShift,
-  onOpenOcr,
   onEditShift,
 }: ClockViewProps) {
   const t = getTranslations(lang);
-
+  const [selectedJobId, setSelectedJobId] = useState<string>(
+    profile.activeClockJobId || jobs[0]?.id || ''
+  );
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const [selectedIdleJobId, setSelectedIdleJobId] = useState<string>(jobs[0]?.id ?? '');
-  const [isUpdating, setIsUpdating] = useState(false);
+  const [isBusy, setIsBusy] = useState(false);
 
-  // Finish Shift Dialog state
-  const [showFinishDialog, setShowFinishDialog] = useState(false);
+  const [finishModalOpen, setFinishModalOpen] = useState(false);
   const [finishTips, setFinishTips] = useState('0');
   const [finishNotes, setFinishNotes] = useState('');
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const isActive = profile.activeClockStartMillis > 0;
-  const isOnBreak = isActive && profile.activeBreakStartMillis > 0;
+  const isOnBreak = profile.activeBreakStartMillis > 0;
+
+  useEffect(() => {
+    if (isActive && profile.activeClockJobId) {
+      setSelectedJobId(profile.activeClockJobId);
+    } else if (!selectedJobId && jobs.length > 0) {
+      setSelectedJobId(jobs[0].id);
+    }
+  }, [isActive, profile.activeClockJobId, jobs, selectedJobId]);
 
   useEffect(() => {
     if (!isActive) return;
-    setNowMs(Date.now());
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [isActive]);
 
-  useEffect(() => {
-    if (!selectedIdleJobId && jobs[0]?.id) {
-      setSelectedIdleJobId(jobs[0].id);
-    }
-  }, [jobs, selectedIdleJobId]);
+  const activeJob = useMemo(
+    () =>
+      jobs.find((j) => j.id === (isActive ? profile.activeClockJobId : selectedJobId)) ??
+      jobs[0] ??
+      null,
+    [jobs, isActive, profile.activeClockJobId, selectedJobId]
+  );
 
-  const activeJob = useMemo(() => {
-    const id = isActive ? profile.activeClockJobId : selectedIdleJobId;
-    return jobs.find((j) => j.id === id) ?? jobs[0] ?? null;
-  }, [isActive, profile.activeClockJobId, selectedIdleJobId, jobs]);
-
-  const liveStats = useMemo(() => {
-    if (!isActive) {
-      return {
-        elapsedSeconds: 0,
-        totalBreakMinutes: 0,
-        paidMinutes: 0,
-        estimatedPay: 0,
-      };
-    }
-    const elapsedMs = Math.max(0, nowMs - profile.activeClockStartMillis);
-    const elapsedSeconds = Math.floor(elapsedMs / 1000);
-    const currentBreakMs = isOnBreak
-      ? Math.max(0, nowMs - profile.activeBreakStartMillis)
-      : 0;
-    const totalBreakMinutes =
-      profile.activeClockBreakMinutes + Math.round(currentBreakMs / 60000);
-    const rawMinutes = Math.floor(elapsedMs / 60000);
-    const unpaidBreak = activeJob?.unpaidBreak ?? true;
-    const paidMinutes = unpaidBreak ? Math.max(0, rawMinutes - totalBreakMinutes) : rawMinutes;
-    const shiftDateStr = toIsoDate(new Date(profile.activeClockStartMillis || nowMs));
-    const rate = getJobRateForDate(activeJob, shiftDateStr);
-    const estimatedPay = Math.round((paidMinutes / 60) * rate * 100) / 100;
-
-    return {
-      elapsedSeconds,
-      totalBreakMinutes,
-      paidMinutes,
-      estimatedPay,
-    };
+  const elapsedWorkSeconds = useMemo(() => {
+    if (!isActive) return 0;
+    const totalMs = Math.max(0, nowMs - profile.activeClockStartMillis);
+    const savedBreakMs = profile.activeClockBreakMinutes * 60000;
+    const runningBreakMs = isOnBreak ? Math.max(0, nowMs - profile.activeBreakStartMillis) : 0;
+    return Math.max(0, Math.floor((totalMs - savedBreakMs - runningBreakMs) / 1000));
   }, [
     isActive,
     isOnBreak,
@@ -129,105 +106,150 @@ export function ClockView({
     profile.activeClockStartMillis,
     profile.activeClockBreakMinutes,
     profile.activeBreakStartMillis,
-    activeJob,
   ]);
 
-  const recentShifts = useMemo(() => shifts.slice(0, 3), [shifts]);
+  const elapsedBreakSeconds = useMemo(() => {
+    if (!isActive) return 0;
+    const savedSec = profile.activeClockBreakMinutes * 60;
+    const runningSec = isOnBreak
+      ? Math.max(0, Math.floor((nowMs - profile.activeBreakStartMillis) / 1000))
+      : 0;
+    return savedSec + runningSec;
+  }, [isActive, isOnBreak, nowMs, profile.activeClockBreakMinutes, profile.activeBreakStartMillis]);
+
+  const startTimeLabel = useMemo(() => {
+    if (!isActive) return '';
+    const d = new Date(profile.activeClockStartMillis);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }, [isActive, profile.activeClockStartMillis]);
+
+  const activeRate = useMemo(() => {
+    const refIso = isActive
+      ? toIsoDate(new Date(profile.activeClockStartMillis))
+      : toIsoDate(new Date());
+    return activeJob ? getJobRateForDate(activeJob, refIso) : 14.15;
+  }, [activeJob, isActive, profile.activeClockStartMillis]);
+
+  const isSundayRateActive = useMemo(() => {
+    const refIso = isActive
+      ? toIsoDate(new Date(profile.activeClockStartMillis))
+      : toIsoDate(new Date());
+    return Boolean(
+      isSunday(refIso) &&
+        activeJob &&
+        typeof activeJob.sundayRate === 'number' &&
+        activeJob.sundayRate > 0
+    );
+  }, [activeJob, isActive, profile.activeClockStartMillis]);
 
   const handleClockIn = async () => {
-    setIsUpdating(true);
+    setIsBusy(true);
     try {
+      const now = Date.now();
       await onUpdateClockState({
         activeClockJobId: activeJob?.id ?? '',
-        activeClockStartMillis: Date.now(),
+        activeClockStartMillis: now,
         activeClockBreakMinutes: 0,
         activeBreakStartMillis: 0,
       });
+      setNowMs(now);
     } finally {
-      setIsUpdating(false);
+      setIsBusy(false);
     }
   };
 
   const handleToggleBreak = async () => {
     if (!isActive) return;
-    setIsUpdating(true);
+    setIsBusy(true);
     try {
       const now = Date.now();
-      if (isOnBreak) {
-        const addedMin = Math.max(
-          1,
-          Math.round((now - profile.activeBreakStartMillis) / 60000)
-        );
-        await onUpdateClockState({
-          activeClockJobId: profile.activeClockJobId,
-          activeClockStartMillis: profile.activeClockStartMillis,
-          activeClockBreakMinutes: profile.activeClockBreakMinutes + addedMin,
-          activeBreakStartMillis: 0,
-        });
-      } else {
+      if (!isOnBreak) {
         await onUpdateClockState({
           activeClockJobId: profile.activeClockJobId,
           activeClockStartMillis: profile.activeClockStartMillis,
           activeClockBreakMinutes: profile.activeClockBreakMinutes,
           activeBreakStartMillis: now,
         });
+      } else {
+        const extraMin = Math.max(0, Math.round((now - profile.activeBreakStartMillis) / 60000));
+        await onUpdateClockState({
+          activeClockJobId: profile.activeClockJobId,
+          activeClockStartMillis: profile.activeClockStartMillis,
+          activeClockBreakMinutes: profile.activeClockBreakMinutes + extraMin,
+          activeBreakStartMillis: 0,
+        });
       }
+      setNowMs(now);
     } finally {
-      setIsUpdating(false);
+      setIsBusy(false);
+    }
+  };
+
+  const handleDiscardActive = async () => {
+    setIsBusy(true);
+    try {
+      await onUpdateClockState({
+        activeClockJobId: '',
+        activeClockStartMillis: 0,
+        activeClockBreakMinutes: 0,
+        activeBreakStartMillis: 0,
+      });
+      setConfirmCancelOpen(false);
+    } finally {
+      setIsBusy(false);
     }
   };
 
   const handleConfirmFinish = async () => {
     if (!isActive) return;
-    setIsUpdating(true);
+    setIsBusy(true);
     try {
       const endMs = Date.now();
-      const startDt = new Date(profile.activeClockStartMillis);
-      const endDt = new Date(endMs);
-      const dateStr = toIsoDate(startDt);
-      const startTime = `${String(startDt.getHours()).padStart(2, '0')}:${String(
-        startDt.getMinutes()
+      const startDateObj = new Date(profile.activeClockStartMillis);
+      const endDateObj = new Date(endMs);
+      const dateStr = toIsoDate(startDateObj);
+      const startTime = `${String(startDateObj.getHours()).padStart(2, '0')}:${String(
+        startDateObj.getMinutes()
       ).padStart(2, '0')}`;
-      const endTime = `${String(endDt.getHours()).padStart(2, '0')}:${String(
-        endDt.getMinutes()
+      const endTime = `${String(endDateObj.getHours()).padStart(2, '0')}:${String(
+        endDateObj.getMinutes()
       ).padStart(2, '0')}`;
 
-      const ongoingBreakMin = isOnBreak
+      const extraBreakMin = isOnBreak
         ? Math.max(0, Math.round((endMs - profile.activeBreakStartMillis) / 60000))
         : 0;
-      const finalBreakMinutes = profile.activeClockBreakMinutes + ongoingBreakMin;
-      const tipsNum = Math.max(0, Number(finishTips.replace(',', '.')) || 0);
-      const unpaidBreak = activeJob?.unpaidBreak ?? true;
-      const rate = getJobRateForDate(activeJob, dateStr);
+      const totalBreakMinutes = profile.activeClockBreakMinutes + extraBreakMin;
+      const rawMinutes = Math.max(0, Math.round((endMs - profile.activeClockStartMillis) / 60000));
+      const unpaidBreak = activeJob ? activeJob.unpaidBreak : true;
+      const paidMinutes = unpaidBreak ? Math.max(0, rawMinutes - totalBreakMinutes) : rawMinutes;
 
-      const metrics = computeShiftMetrics({
-        date: dateStr,
-        startTime,
-        endTime,
-        breakMinutes: finalBreakMinutes,
-        unpaidBreak,
-        hourlyRate: rate,
-        tips: tipsNum,
-      });
+      const hourlyRate = activeJob ? getJobRateForDate(activeJob, dateStr) : 14.15;
+      const tips = Math.max(0, Number(finishTips.replace(',', '.')) || 0);
+      const basePay = Math.round((paidMinutes / 60) * hourlyRate * 100) / 100;
+      const totalPay = Math.round((basePay + tips) * 100) / 100;
+
+      const jobName = activeJob?.name || t.tabs.jobs;
+      const jobInitials = activeJob?.initials || getJobInitials(jobName);
+      const jobColor = activeJob?.color || JOB_COLORS[0];
 
       await onSaveShift({
-        jobId: activeJob?.id ?? '',
-        jobName: activeJob?.name ?? 'Trabalho',
-        jobInitials: activeJob?.initials ?? 'JB',
-        jobColor: activeJob?.color ?? JOB_COLORS[0],
+        jobId: activeJob?.id || '',
+        jobName,
+        jobInitials,
+        jobColor,
         date: dateStr,
         startTime,
         endTime,
         startMillis: profile.activeClockStartMillis,
         endMillis: endMs,
-        breakMinutes: finalBreakMinutes,
+        breakMinutes: totalBreakMinutes,
         unpaidBreak,
-        hourlyRate: rate,
-        tips: tipsNum,
-        rawMinutes: Math.max(1, Math.round((endMs - profile.activeClockStartMillis) / 60000)),
-        paidMinutes: metrics.paidMinutes,
-        basePay: metrics.basePay,
-        totalPay: metrics.totalPay,
+        hourlyRate,
+        tips,
+        rawMinutes,
+        paidMinutes,
+        basePay,
+        totalPay,
         notes: finishNotes.trim(),
         source: 'clock',
       });
@@ -238,390 +260,372 @@ export function ClockView({
         activeClockBreakMinutes: 0,
         activeBreakStartMillis: 0,
       });
-      setShowFinishDialog(false);
+
+      setFinishModalOpen(false);
       setFinishTips('0');
       setFinishNotes('');
     } finally {
-      setIsUpdating(false);
+      setIsBusy(false);
     }
   };
 
-  const handleDiscardActive = async () => {
-    setIsUpdating(true);
-    try {
-      await onUpdateClockState({
-        activeClockJobId: '',
-        activeClockStartMillis: 0,
-        activeClockBreakMinutes: 0,
-        activeBreakStartMillis: 0,
-      });
-      setConfirmDiscard(false);
-    } finally {
-      setIsUpdating(false);
-    }
-  };
+  const recentShifts = useMemo(() => shifts.slice(0, 3), [shifts]);
+
+  const finishPreview = useMemo(() => {
+    const endMs = nowMs;
+    const extraBreak = isOnBreak
+      ? Math.max(0, Math.round((endMs - profile.activeBreakStartMillis) / 60000))
+      : 0;
+    const breakMin = profile.activeClockBreakMinutes + extraBreak;
+    const rawMin = isActive
+      ? Math.max(0, Math.round((endMs - profile.activeClockStartMillis) / 60000))
+      : 0;
+    const unpaid = activeJob ? activeJob.unpaidBreak : true;
+    const paidMin = unpaid ? Math.max(0, rawMin - breakMin) : rawMin;
+    const tips = Math.max(0, Number(finishTips.replace(',', '.')) || 0);
+    const base = Math.round((paidMin / 60) * activeRate * 100) / 100;
+    return { paidMin, breakMin, total: Math.round((base + tips) * 100) / 100 };
+  }, [
+    nowMs,
+    isActive,
+    isOnBreak,
+    profile.activeClockStartMillis,
+    profile.activeClockBreakMinutes,
+    profile.activeBreakStartMillis,
+    activeJob,
+    activeRate,
+    finishTips,
+  ]);
 
   return (
-    <div className="space-y-4 pb-20 sm:pb-8">
-      {/* Live Clock Card */}
-      <div className="bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-[20px] p-5 sm:p-6 space-y-5 shadow-sm">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2.5">
-            {isActive && (
-              <span
-                className={`w-2.5 h-2.5 rounded-full animate-pulse ${
-                  isOnBreak ? 'bg-[#FBBF24]' : 'bg-[#2979FF]'
-                }`}
-              />
-            )}
-            <span
-              className={`text-xs font-bold uppercase tracking-wider ${
-                isOnBreak
-                  ? 'text-[#FBBF24]'
-                  : isActive
-                  ? 'text-[#60A5FA]'
-                  : 'text-slate-500 dark:text-[#9CA3AF]'
-              }`}
-            >
-              {isOnBreak
-                ? t.clock.onBreak
+    <div className="space-y-6 max-w-xl mx-auto">
+      <div className="space-y-1">
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+          {t.clock.title}
+        </h1>
+      </div>
+
+      {/* Main Stopwatch Card */}
+      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 text-center space-y-6 shadow-xs">
+        <div className="space-y-2">
+          <p
+            className={`text-xs font-semibold uppercase tracking-wider ${
+              isOnBreak
+                ? 'text-slate-600 dark:text-slate-300'
                 : isActive
-                ? t.clock.activeShift
-                : t.clock.readyToClockIn}
-            </span>
+                ? 'text-sky-700 dark:text-sky-400'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            {isOnBreak
+              ? t.clock.onBreak
+              : isActive
+              ? t.clock.activeShift
+              : t.clock.readyToClockIn}
+          </p>
+
+          <div className="text-5xl sm:text-6xl font-bold font-mono tabular-nums tracking-tight text-slate-900 dark:text-slate-100">
+            {formatTimerHMS(elapsedWorkSeconds)}
           </div>
 
-          {activeJob && (
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-[#1C222D] border border-slate-200 dark:border-[#1F2733]">
-              <span
-                className="w-5 h-5 rounded-full text-[10px] font-bold text-white flex items-center justify-center"
-                style={{ backgroundColor: activeJob.color }}
-              >
-                {activeJob.initials}
-              </span>
-              <span className="text-xs font-semibold text-slate-800 dark:text-[#F3F4F6]">
-                {activeJob.name}
-              </span>
-              <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-[#9CA3AF]">
-                {formatMoney(activeJob.hourlyRate, currency)}/h
-              </span>
-              {isSunday(toIsoDate(new Date(profile.activeClockStartMillis || nowMs))) &&
-                typeof activeJob.sundayRate === 'number' &&
-                activeJob.sundayRate > 0 && (
-                  <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-[#132D5E] text-[#60A5FA] border border-[#2979FF]/40">
-                    {t.clock.sundayBadge}{formatMoney(activeJob.sundayRate, currency)}/h
-                  </span>
-                )}
-            </div>
+          {isActive ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+              {t.clock.startedAt.replace('{time}', startTimeLabel)} · {t.clock.breakLabel}{' '}
+              {formatTimerHMS(elapsedBreakSeconds)}
+              {activeJob ? ` · ${activeJob.name}` : ''}
+            </p>
+          ) : (
+            <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+              {formatMoney(activeRate, currency)}/h
+              {isSundayRateActive ? ` · ${t.clock.sundayLabel}` : ''}
+            </p>
           )}
         </div>
 
-        {/* Big Monospace Stopwatch */}
-        <div className="text-center py-4 space-y-2">
-          <p className="font-mono text-5xl sm:text-6xl font-bold tabular-nums tracking-tight text-slate-900 dark:text-[#F3F4F6]">
-            {formatTimerHMS(liveStats.elapsedSeconds)}
-          </p>
-
-          <div className="flex items-center justify-center gap-4 text-xs font-mono tabular-nums">
-            <span className="inline-flex items-center gap-1.5 text-[#FBBF24]">
-              <Coffee className="w-3.5 h-3.5" />
-              {t.clock.breakLabel}{liveStats.totalBreakMinutes}m
-            </span>
-            <span className="text-slate-300 dark:text-[#1F2733]">|</span>
-            <span className="text-[#34D399] font-semibold">
-              {t.clock.estimatedLabel}{formatMoney(liveStats.estimatedPay, currency)}
-            </span>
-          </div>
-        </div>
-
-        {/* Job picker when idle */}
-        {!isActive && jobs.length > 0 && (
-          <div>
-            <label className="block text-xs font-medium text-slate-500 dark:text-[#9CA3AF] mb-1.5">
+        {/* Workplace Selector (only when idle) */}
+        {!isActive && (
+          <div className="max-w-xs mx-auto text-left">
+            <label
+              htmlFor="clock-job-select"
+              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+            >
               {t.clock.selectJob}
             </label>
-            <select
-              value={selectedIdleJobId}
-              onChange={(e) => setSelectedIdleJobId(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13] text-slate-900 dark:text-[#F3F4F6] focus:outline-none focus:ring-2 focus:ring-[#2979FF]"
-            >
-              {jobs.map((j) => (
-                <option key={j.id} value={j.id}>
-                  {j.name} ({formatMoney(j.hourlyRate, currency)}/h)
-                </option>
-              ))}
-            </select>
+            {jobs.length > 0 ? (
+              <select
+                id="clock-job-select"
+                value={selectedJobId}
+                onChange={(e) => setSelectedJobId(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
+              >
+                {jobs.map((j) => (
+                  <option key={j.id} value={j.id}>
+                    {j.name} ({formatMoney(j.hourlyRate, currency)}/h)
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-2">
+                {t.clock.noJobWarning}
+              </p>
+            )}
           </div>
         )}
 
-        {/* Controls */}
-        {!isActive ? (
-          <button
-            type="button"
-            disabled={isUpdating}
-            onClick={handleClockIn}
-            className="w-full min-h-[50px] flex items-center justify-center gap-2 rounded-xl bg-[#2979FF] hover:bg-[#1E66E5] text-white text-sm font-bold transition-colors disabled:opacity-60 cursor-pointer"
-          >
-            <Play className="w-4 h-4 fill-current" />
-            {t.clock.clockInBtn}
-          </button>
-        ) : (
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
+        {/* Controls: ONE obvious primary action at a time */}
+        <div className="space-y-3 max-w-xs mx-auto">
+          {!isActive ? (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={handleClockIn}
+              className="w-full min-h-[52px] rounded-xl bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              <Play className="w-4 h-4 fill-current" />
+              <span>{t.clock.clockInBtn}</span>
+            </button>
+          ) : (
+            <>
               <button
                 type="button"
-                disabled={isUpdating}
+                disabled={isBusy}
                 onClick={handleToggleBreak}
-                className={`min-h-[48px] flex items-center justify-center gap-2 rounded-xl text-sm font-bold border transition-colors cursor-pointer ${
-                  isOnBreak
-                    ? 'bg-[#FBBF24] text-[#0B0E13] border-[#FBBF24]'
-                    : 'bg-[#3B2A0C] text-[#FBBF24] border-[#FBBF24]/40 hover:bg-[#FBBF24]/20'
-                }`}
+                className="w-full min-h-[52px] rounded-xl bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
               >
-                <Coffee className="w-4 h-4" />
-                {isOnBreak ? t.clock.resumeBtn : t.clock.pauseBtn}
+                {isOnBreak ? (
+                  <>
+                    <Play className="w-4 h-4 fill-current" />
+                    <span>{t.clock.resumeBtn}</span>
+                  </>
+                ) : (
+                  <>
+                    <Coffee className="w-4 h-4" />
+                    <span>{t.clock.pauseBtn}</span>
+                  </>
+                )}
               </button>
 
               <button
                 type="button"
-                disabled={isUpdating}
+                disabled={isBusy}
                 onClick={() => {
                   setFinishTips('0');
                   setFinishNotes('');
-                  setShowFinishDialog(true);
+                  setFinishModalOpen(true);
                 }}
-                className="min-h-[48px] flex items-center justify-center gap-2 rounded-xl bg-[#3B181C] border border-[#F87171]/40 text-[#F87171] hover:bg-[#F87171] hover:text-[#0B0E13] text-sm font-bold transition-colors cursor-pointer"
+                className="w-full min-h-[46px] rounded-xl border border-red-200 dark:border-red-900/60 bg-white dark:bg-slate-900 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
               >
                 <Square className="w-4 h-4 fill-current" />
-                {t.clock.endBtn}
+                <span>{t.clock.endBtn}</span>
               </button>
-            </div>
 
-            <div className="flex justify-end">
-              {!confirmDiscard ? (
+              {!confirmCancelOpen ? (
                 <button
                   type="button"
-                  onClick={() => setConfirmDiscard(true)}
-                  className="text-[11px] text-slate-400 dark:text-[#9CA3AF] hover:text-[#F87171] cursor-pointer"
+                  onClick={() => setConfirmCancelOpen(true)}
+                  className="min-h-[36px] text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 transition-colors cursor-pointer"
                 >
                   {t.clock.cancelWithoutSaving}
                 </button>
               ) : (
-                <div className="flex items-center gap-2 text-xs">
+                <div className="pt-2 flex items-center justify-center gap-3">
                   <button
                     type="button"
+                    disabled={isBusy}
                     onClick={handleDiscardActive}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F87171] text-[#0B0E13] font-semibold cursor-pointer"
+                    className="min-h-[38px] px-3.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
                     {t.clock.confirmDiscard}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setConfirmDiscard(false)}
-                    className="px-2 py-1 text-slate-400 cursor-pointer"
+                    onClick={() => setConfirmCancelOpen(false)}
+                    className="min-h-[38px] px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
                   >
                     {t.clock.keepShift}
                   </button>
                 </div>
               )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* OCR Highlight Card */}
-      <div className="bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-[20px] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-start gap-3.5">
-          <div className="w-11 h-11 rounded-2xl bg-[#132D5E] border border-[#2979FF]/40 text-[#60A5FA] flex items-center justify-center shrink-0">
-            <ScanText className="w-5 h-5" />
-          </div>
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-[#F3F4F6]">
-              {t.clock.ocrCardTitle}
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-[#9CA3AF] mt-0.5">
-              {t.clock.ocrCardSubtitle}
-              <strong className="text-[#60A5FA]">
-                {profile.workerName || t.clock.nameNotConfigured}
-              </strong>
-            </p>
-          </div>
+            </>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={onOpenOcr}
-          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#2979FF] hover:bg-[#1E66E5] text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-        >
-          {t.clock.ocrUploadBtn}
-        </button>
-      </div>
+      </section>
 
-      {/* 3 Recent Shifts */}
-      <div className="bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-[20px] p-5 space-y-3">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-[#9CA3AF]">
+      {/* Recent Shifts */}
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-300">
           {t.clock.recentShiftsTitle}
-        </h3>
+        </h2>
+
         {recentShifts.length === 0 ? (
-          <p className="text-xs text-slate-500 dark:text-[#9CA3AF] py-3">
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 text-center text-sm text-slate-500 dark:text-slate-400">
             {t.clock.noRecentShifts}
-          </p>
+          </div>
         ) : (
-          <div className="space-y-2">
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
             {recentShifts.map((s) => (
               <div
                 key={s.id}
-                className="p-3 rounded-xl bg-slate-50 dark:bg-[#1C222D] border border-slate-200 dark:border-[#1F2733] hover:border-[#2979FF]/50 flex items-center justify-between gap-2"
+                className="p-4 flex items-center justify-between gap-3"
               >
                 <button
                   type="button"
                   onClick={() => onEditShift(s)}
-                  className="flex-1 min-w-0 text-left flex items-center justify-between gap-3 cursor-pointer"
+                  className="text-left min-w-0 flex-1 space-y-0.5 cursor-pointer"
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className="w-8 h-8 rounded-full text-[11px] font-bold text-white flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: s.jobColor || '#2979FF' }}
-                    >
-                      {s.jobInitials}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <p className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-[#F3F4F6]">
-                          {formatDateBR(s.date)} · {s.startTime} – {s.endTime}
-                        </p>
-                        {s.source === 'ocr' && (
-                          <span className="px-1.5 py-0.5 rounded bg-[#132D5E] text-[#60A5FA] text-[9px] font-bold uppercase">
-                            OCR
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-slate-500 dark:text-[#9CA3AF] truncate">
-                        {s.jobName}
-                        {s.tips > 0 ? ` · +${formatMoney(s.tips, currency)} tips` : ''}
-                      </p>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    {s.jobName}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                    <span className="font-sans">{formatShiftDateWorkLog(s.date, lang)}</span> ·{' '}
+                    {s.startTime}–{s.endTime} · {formatDurationHM(s.paidMinutes)}
+                  </p>
+                </button>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-sm font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                    {formatMoney(s.totalPay, currency)}
+                  </span>
+
+                  {confirmDeleteId === s.id ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onDeleteShift(s.id);
+                          setConfirmDeleteId(null);
+                        }}
+                        className="min-h-[34px] px-2.5 rounded-lg bg-red-600 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        {t.common.delete}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="min-h-[34px] px-2 rounded-lg text-xs text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        {t.common.cancel}
+                      </button>
                     </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <p className="font-mono text-xs font-bold tabular-nums text-[#34D399]">
-                      {formatMoney(s.totalPay, currency)}
-                    </p>
-                    <p className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-[#9CA3AF]">
-                      {formatDurationHM(s.paidMinutes)}
-                    </p>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void onDeleteShift(s.id);
-                  }}
-                  title={t.clock.deleteShiftTitle}
-                  aria-label={t.clock.deleteShiftTitle}
-                  className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-[#F87171] hover:bg-[#3B181C] transition-colors shrink-0 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(s.id)}
+                      aria-label={t.common.delete}
+                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
         )}
-      </div>
+      </section>
 
-      {/* Quick End Shift Dialog */}
-      {showFinishDialog && (
+      {/* Finish Shift Dialog */}
+      {finishModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-xs sm:p-4"
           role="dialog"
           aria-modal="true"
+          aria-labelledby="finish-shift-title"
         >
-          <div className="w-full max-w-md bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-t-[24px] sm:rounded-[20px] p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900 dark:text-[#F3F4F6]">
-                {t.clock.finishDialogTitle}
-              </h3>
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div>
+                <h2
+                  id="finish-shift-title"
+                  className="text-base font-bold text-slate-900 dark:text-slate-100"
+                >
+                  {t.clock.finishDialogTitle}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {t.clock.finishDialogSubtitle}
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setShowFinishDialog(false)}
-                className="p-2 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+                onClick={() => setFinishModalOpen(false)}
+                aria-label={t.common.close}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-[#132D5E]/40 border border-[#2979FF]/30 flex items-center justify-between">
+            <div className="p-5 space-y-4">
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-4 flex items-center justify-between">
+                <div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {t.shiftModal.summaryPaidHours}
+                  </p>
+                  <p className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                    {formatDurationHM(finishPreview.paidMin)}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {t.clock.estimatedLabel}
+                  </p>
+                  <p className="text-lg font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                    {formatMoney(finishPreview.total, currency)}
+                  </p>
+                </div>
+              </div>
+
               <div>
-                <p className="text-[11px] text-[#9CA3AF]">Tempo líquido estimado</p>
-                <p className="font-mono text-sm font-bold tabular-nums text-[#F3F4F6]">
-                  {formatDurationHM(liveStats.paidMinutes)} (pausa {liveStats.totalBreakMinutes}m)
-                </p>
+                <label
+                  htmlFor="finish-tips"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  {t.clock.finishDialogTips}
+                </label>
+                <input
+                  id="finish-tips"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={finishTips}
+                  onChange={(e) => setFinishTips(e.target.value)}
+                  className="w-full min-h-[44px] px-3.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
+                />
               </div>
-              <p className="font-mono text-base font-bold tabular-nums text-[#34D399]">
-                {formatMoney(
-                  liveStats.estimatedPay + (Number(finishTips.replace(',', '.')) || 0),
-                  currency
-                )}
-              </p>
-            </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-[#9CA3AF] mb-1.5">
-                {t.clock.finishDialogTips}
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={finishTips}
-                onChange={(e) => setFinishTips(e.target.value)}
-                className="w-full px-3 py-2.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13] text-[#34D399]"
-              />
-              <div className="flex items-center gap-1.5 mt-2">
-                {TIP_CHIPS.map((val) => (
-                  <button
-                    key={val}
-                    type="button"
-                    onClick={() => {
-                      const cur = Number(finishTips.replace(',', '.')) || 0;
-                      setFinishTips(String(cur + val));
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-[#0F3529] text-[#34D399] font-mono text-xs font-semibold cursor-pointer"
-                  >
-                    +{val}
-                  </button>
-                ))}
+              <div>
+                <label
+                  htmlFor="finish-notes"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  {t.clock.finishDialogNotes}
+                </label>
+                <textarea
+                  id="finish-notes"
+                  rows={2}
+                  value={finishNotes}
+                  placeholder={t.clock.finishDialogPlaceholder}
+                  onChange={(e) => setFinishNotes(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
+                />
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-[#9CA3AF] mb-1.5">
-                {t.clock.finishDialogNotes}
-              </label>
-              <input
-                type="text"
-                value={finishNotes}
-                onChange={(e) => setFinishNotes(e.target.value)}
-                placeholder={t.clock.finishDialogPlaceholder}
-                className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13] text-slate-900 dark:text-[#F3F4F6]"
-              />
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-1">
+            <div className="px-5 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setShowFinishDialog(false)}
-                className="min-h-[42px] px-4 py-2 text-xs font-semibold text-slate-500 dark:text-[#9CA3AF] cursor-pointer"
+                onClick={() => setFinishModalOpen(false)}
+                className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
               >
                 {t.clock.finishDialogCancel}
               </button>
               <button
                 type="button"
-                disabled={isUpdating}
+                disabled={isBusy}
                 onClick={handleConfirmFinish}
-                className="min-h-[42px] px-5 py-2 rounded-xl bg-[#2979FF] hover:bg-[#1E66E5] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                className="min-h-[44px] px-5 rounded-xl bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-sm font-semibold disabled:opacity-50 cursor-pointer"
               >
-                {isUpdating ? 'Salvando...' : t.clock.finishDialogSave}
+                {t.clock.finishDialogSave}
               </button>
             </div>
           </div>

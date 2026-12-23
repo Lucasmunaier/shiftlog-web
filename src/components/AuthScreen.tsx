@@ -1,105 +1,103 @@
-import { CalendarDays, Coins, FileSpreadsheet, ScanText } from 'lucide-react';
+import { CheckCircle2, Loader2 } from 'lucide-react';
+import { LanguageCode } from '../types/shiftlog';
+import { getTranslations } from '../lib/i18n';
 
 interface AuthScreenProps {
-  onSignIn: () => void;
+  onSignIn: () => Promise<void>;
   isSigningIn: boolean;
   authError: string | null;
+  lang?: LanguageCode;
 }
 
-export function AuthScreen({ onSignIn, isSigningIn, authError }: AuthScreenProps) {
-  const pillars = [
-    {
-      icon: ScanText,
-      title: 'OCR de Escala com IA',
-      desc: 'Envie a foto da escala do restaurante e extraia automaticamente apenas os seus turnos.',
-      tint: 'text-[#60A5FA] bg-[#132D5E]',
-    },
-    {
-      icon: Coins,
-      title: 'Valor/hora + Tips + Pausas',
-      desc: 'Cálculo exato com desconto de pausa de lanche, turnos da madrugada e gorjetas.',
-      tint: 'text-[#34D399] bg-[#0F3529]',
-    },
-    {
-      icon: CalendarDays,
-      title: 'Calendário Estilo HoursLog',
-      desc: 'Lista diária decrescente, grade mensal Seg–Dom e relógio de ponto em tempo real.',
-      tint: 'text-[#F472B6] bg-[#3B182C]',
-    },
-    {
-      icon: FileSpreadsheet,
-      title: 'Exportação PDF e CSV',
-      desc: 'Relatórios prontos com base, tips, horas pagas e médias semanais e por local.',
-      tint: 'text-[#FBBF24] bg-[#3B2A0C]',
-    },
-  ];
+export function AuthScreen({ onSignIn, isSigningIn, authError, lang }: AuthScreenProps) {
+  const effectiveLang: LanguageCode =
+    lang ||
+    (typeof window !== 'undefined'
+      ? ((localStorage.getItem('shiftlog_lang') as LanguageCode) || 'pt')
+      : 'pt');
+  const t = getTranslations(effectiveLang);
 
   return (
-    <div className="min-h-screen bg-[#0B0E13] text-[#F3F4F6] flex items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-md bg-[#141922] border border-[#1F2733] rounded-[24px] p-6 sm:p-8 shadow-2xl space-y-6">
-        {/* Brand Header */}
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-[#132D5E] border border-[#2979FF]/40 flex items-center justify-center shrink-0">
-            <img src="/icon.svg" alt="ShiftLog" className="w-8 h-8" />
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex items-center justify-center p-5">
+      <div className="w-full max-w-sm space-y-8">
+        {/* Brand + 1 sentence */}
+        <div className="text-center space-y-3">
+          <div className="w-12 h-12 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs mx-auto flex items-center justify-center">
+            <img src="/icon.svg" alt="ShiftLog" className="w-7 h-7" />
           </div>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-[#F3F4F6]">ShiftLog</h1>
-            <p className="text-xs text-[#9CA3AF]">
-              Controle de horas trabalhadas, gorjetas e escalas
+          <div className="space-y-1.5">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+              {t.auth.title}
+            </h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+              {t.auth.subtitle}
             </p>
           </div>
         </div>
 
-        {/* 4 Pillars */}
-        <div className="space-y-3">
-          {pillars.map((item) => {
-            const Icon = item.icon;
-            return (
-              <div
-                key={item.title}
-                className="flex items-start gap-3.5 p-3.5 rounded-2xl bg-[#1C222D] border border-[#1F2733]"
-              >
-                <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${item.tint}`}
-                >
-                  <Icon className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <h2 className="text-sm font-semibold text-[#F3F4F6]">{item.title}</h2>
-                  <p className="text-xs text-[#9CA3AF] leading-relaxed mt-0.5">{item.desc}</p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {authError && (
-          <div
-            role="alert"
-            className="p-3.5 rounded-xl bg-[#3B181C] border border-[#F87171]/40 text-xs text-[#F87171]"
-          >
-            {authError}
-          </div>
-        )}
-
-        <div className="space-y-3 pt-1">
+        {/* Action card */}
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-5">
           <button
             type="button"
-            onClick={onSignIn}
             disabled={isSigningIn}
-            className="w-full min-h-[48px] flex items-center justify-center gap-2.5 px-5 py-3 rounded-xl bg-[#2979FF] hover:bg-[#1E66E5] text-white text-sm font-semibold transition-colors disabled:opacity-60 cursor-pointer"
+            onClick={onSignIn}
+            className="w-full min-h-[48px] px-4 rounded-xl bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60 cursor-pointer"
           >
-            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="currentColor"
-                d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81Z"
-              />
-            </svg>
-            {isSigningIn ? 'Conectando...' : 'Entrar com Google'}
+            {isSigningIn ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>{t.auth.signingIn}</span>
+              </>
+            ) : (
+              <>
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="currentColor"
+                    d="M21.35 11.1h-9.18v2.73h5.51c-.24 1.28-.96 2.36-2.04 3.09v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.5 0-.62-.05-1.22-.16-1.88z"
+                    opacity="0.95"
+                  />
+                  <path
+                    fill="currentColor"
+                    d="M12.17 21.5c2.76 0 5.07-.91 6.76-2.47l-3.3-2.56c-.91.61-2.08.97-3.46.97-2.66 0-4.91-1.8-5.71-4.21H3.05v2.64c1.68 3.34 5.14 5.63 9.12 5.63z"
+                    opacity="0.85"
+                  />
+                  <path
+                    fill="currentColor"
+                    d="M6.46 13.23a5.5 5.5 0 0 1 0-3.46V7.13H3.05a9.49 9.49 0 0 0 0 8.74l3.41-2.64z"
+                    opacity="0.75"
+                  />
+                  <path
+                    fill="currentColor"
+                    d="M12.17 5.56c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.23 2.52 14.92 1.5 12.17 1.5 8.19 1.5 4.73 3.79 3.05 7.13l3.41 2.64c.8-2.41 3.05-4.21 5.71-4.21z"
+                    opacity="0.9"
+                  />
+                </svg>
+                <span>{t.auth.signInGoogle}</span>
+              </>
+            )}
           </button>
-          <p className="text-[11px] text-center text-[#9CA3AF]">
-            Seus turnos e ganhos sincronizados com segurança no Firebase
-          </p>
+
+          {authError && (
+            <p
+              role="alert"
+              className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900/60 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300"
+            >
+              {authError}
+            </p>
+          )}
+
+          {/* Max 3 brief benefits */}
+          <ul className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+            {[t.auth.benefit1, t.auth.benefit2, t.auth.benefit3].map((text) => (
+              <li
+                key={text}
+                className="flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed"
+              >
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <span>{text}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       </div>
     </div>

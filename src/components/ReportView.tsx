@@ -1,11 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
-  Calendar,
   ChevronLeft,
   ChevronRight,
   FileSpreadsheet,
   FileText,
-  Share2,
 } from 'lucide-react';
 import { CurrencyCode, LanguageCode, Shift } from '../types/shiftlog';
 import {
@@ -15,17 +13,11 @@ import {
   formatDateBR,
   formatDurationHM,
   formatMoney,
+  formatShiftDateWorkLog,
   getQuickDateRange,
   getWeekOfMonthIndex,
-  toIsoDate,
 } from '../lib/dateUtils';
-import {
-  exportShiftsToCSV,
-  exportShiftsToPDF,
-  generateCSVContent,
-  generatePDFDocument,
-  shareOrDownloadFile,
-} from '../lib/exportReports';
+import { exportShiftsToCSV, exportShiftsToPDF } from '../lib/exportReports';
 import { getTranslations } from '../lib/i18n';
 
 interface ReportViewProps {
@@ -40,6 +32,7 @@ interface ReportViewProps {
 }
 
 type PeriodMode = 'month' | 'custom';
+type GroupMode = 'week' | 'job' | 'day';
 
 export function ReportView({
   year,
@@ -53,13 +46,12 @@ export function ReportView({
 }: ReportViewProps) {
   const t = getTranslations(lang);
   const [periodMode, setPeriodMode] = useState<PeriodMode>('month');
+  const [groupBy, setGroupBy] = useState<GroupMode>('week');
 
-  // Custom date range state
   const defaultCustom = useMemo(() => getQuickDateRange('14d'), []);
   const [customStart, setCustomStart] = useState<string>(defaultCustom.startDate);
   const [customEnd, setCustomEnd] = useState<string>(defaultCustom.endDate);
   const [selectedDayIso, setSelectedDayIso] = useState<string | null>(null);
-  const [isSharing, setIsSharing] = useState(false);
 
   const monthKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
   const monthName =
@@ -71,16 +63,17 @@ export function ReportView({
   const monthLabel =
     lang === 'en'
       ? `${monthName.charAt(0).toUpperCase() + monthName.slice(1)} ${year}`
-      : `${monthName} de ${year}`;
+      : `${monthName.charAt(0).toUpperCase() + monthName.slice(1)} de ${year}`;
+
+  const isInvalidRange = periodMode === 'custom' && customStart > customEnd;
 
   const periodLabel = useMemo(() => {
-    if (periodMode === 'month') {
-      return monthLabel;
-    }
-    return `${formatDateBR(customStart)} - ${formatDateBR(customEnd)}`;
+    if (periodMode === 'month') return monthLabel;
+    return `${formatDateBR(customStart)} – ${formatDateBR(customEnd)}`;
   }, [periodMode, monthLabel, customStart, customEnd]);
 
   const activeShifts = useMemo(() => {
+    if (isInvalidRange) return [];
     if (periodMode === 'month') {
       return shifts
         .filter((s) => s.date.startsWith(monthKey))
@@ -91,54 +84,52 @@ export function ReportView({
       .filter((s) => s.date >= customStart && s.date <= customEnd)
       .slice()
       .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
-  }, [shifts, periodMode, monthKey, customStart, customEnd]);
+  }, [shifts, periodMode, monthKey, customStart, customEnd, isInvalidRange]);
 
   const kpis = useMemo(() => {
     const totalPay = activeShifts.reduce((a, s) => a + s.totalPay, 0);
-    const basePay = activeShifts.reduce((a, s) => a + s.basePay, 0);
     const tips = activeShifts.reduce((a, s) => a + s.tips, 0);
     const paidMinutes = activeShifts.reduce((a, s) => a + s.paidMinutes, 0);
-    const breakMinutes = activeShifts.reduce((a, s) => a + s.breakMinutes, 0);
-    const count = activeShifts.length;
     const realHourlyAvg = paidMinutes > 0 ? totalPay / (paidMinutes / 60) : 0;
-    return { totalPay, basePay, tips, paidMinutes, breakMinutes, count, realHourlyAvg };
+    return { totalPay, tips, paidMinutes, realHourlyAvg, count: activeShifts.length };
   }, [activeShifts]);
 
   const byDay = useMemo(() => {
     const map = new Map<
       string,
-      { date: string; dayNum: string; base: number; tips: number; total: number; paidMin: number }
+      { date: string; dayNum: string; count: number; total: number; tips: number; paidMin: number }
     >();
     for (const s of activeShifts) {
       const cur = map.get(s.date) ?? {
         date: s.date,
         dayNum: s.date.split('-')[2] || '',
-        base: 0,
-        tips: 0,
+        count: 0,
         total: 0,
+        tips: 0,
         paidMin: 0,
       };
-      cur.base += s.basePay;
-      cur.tips += s.tips;
+      cur.count += 1;
       cur.total += s.totalPay;
+      cur.tips += s.tips;
       cur.paidMin += s.paidMinutes;
       map.set(s.date, cur);
     }
     return Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
   }, [activeShifts]);
 
-  const maxDayTotal = useMemo(
-    () => Math.max(1, ...byDay.map((d) => d.total)),
-    [byDay]
-  );
+  const maxDayTotal = useMemo(() => Math.max(1, ...byDay.map((d) => d.total)), [byDay]);
 
   const byWeek = useMemo(() => {
-    const map = new Map<number, { week: number; count: number; paidMin: number; total: number }>();
+    const map = new Map<
+      number,
+      { week: number; count: number; paidMin: number; tips: number; total: number }
+    >();
     for (const s of activeShifts) {
       const w = getWeekOfMonthIndex(s.date);
-      const cur = map.get(w) ?? { week: w, count: 0, paidMin: 0, total: 0 };
+      const cur = map.get(w) ?? { week: w, count: 0, paidMin: 0, tips: 0, total: 0 };
       cur.count += 1;
       cur.paidMin += s.paidMinutes;
+      cur.tips += s.tips;
       cur.total += s.totalPay;
       map.set(w, cur);
     }
@@ -148,19 +139,19 @@ export function ReportView({
   const byJob = useMemo(() => {
     const map = new Map<
       string,
-      { name: string; initials: string; color: string; count: number; paidMin: number; total: number }
+      { name: string; count: number; paidMin: number; tips: number; total: number }
     >();
     for (const s of activeShifts) {
       const cur = map.get(s.jobName) ?? {
         name: s.jobName,
-        initials: s.jobInitials,
-        color: s.jobColor,
         count: 0,
         paidMin: 0,
+        tips: 0,
         total: 0,
       };
       cur.count += 1;
       cur.paidMin += s.paidMinutes;
+      cur.tips += s.tips;
       cur.total += s.totalPay;
       map.set(s.jobName, cur);
     }
@@ -206,335 +197,258 @@ export function ReportView({
     });
   };
 
-  const handleShare = async () => {
-    if (activeShifts.length === 0) return;
-    setIsSharing(true);
-    try {
-      const filename =
-        periodMode === 'month'
-          ? `shiftlog-${monthKey}.pdf`
-          : `shiftlog-${customStart}_to_${customEnd}.pdf`;
-      const doc = generatePDFDocument(activeShifts, {
-        workerName,
-        periodLabel,
-        currency,
-        filename,
-        lang,
-      });
-      const blob = doc.output('blob');
-      await shareOrDownloadFile(blob, filename, `ShiftLog - ${periodLabel}`);
-    } finally {
-      setIsSharing(false);
-    }
-  };
+  const formatShiftCount = (count: number) =>
+    count === 1
+      ? t.common.shiftsSingular
+      : t.common.shiftsPlural.replace('{count}', String(count));
 
   return (
-    <div className="space-y-4 pb-20 sm:pb-8">
-      {/* Mode Selector Tabs */}
-      <div className="flex items-center gap-2 bg-slate-200/80 dark:bg-[#141922] p-1.5 rounded-2xl border border-slate-200 dark:border-[#1F2733] max-w-sm">
-        <button
-          type="button"
-          onClick={() => setPeriodMode('month')}
-          className={`flex-1 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer ${
-            periodMode === 'month'
-              ? 'bg-[#2979FF] text-white shadow-md'
-              : 'text-slate-600 dark:text-[#9CA3AF] hover:text-slate-900 dark:hover:text-[#F3F4F6]'
-          }`}
-        >
-          {t.report.byMonth}
-        </button>
-        <button
-          type="button"
-          onClick={() => setPeriodMode('custom')}
-          className={`flex-1 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer ${
-            periodMode === 'custom'
-              ? 'bg-[#2979FF] text-white shadow-md'
-              : 'text-slate-600 dark:text-[#9CA3AF] hover:text-slate-900 dark:hover:text-[#F3F4F6]'
-          }`}
-        >
-          {t.report.customPeriod}
-        </button>
+    <div className="space-y-6">
+      {/* Header + Export buttons (ONLY here in the app) */}
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            {t.report.title}
+          </h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">{periodLabel}</p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={activeShifts.length === 0}
+            onClick={handleExportCSV}
+            className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-medium inline-flex items-center gap-2 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+            <span>{t.report.exportCsv}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={activeShifts.length === 0}
+            onClick={handleExportPDF}
+            className="min-h-[44px] px-4 rounded-xl bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FileText className="w-4 h-4" />
+            <span>{t.report.exportPdf}</span>
+          </button>
+        </div>
       </div>
 
-      {/* Period Header & Controls */}
-      <div className="bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-[20px] p-4 sm:p-5 space-y-3">
-        {periodMode === 'month' ? (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center justify-between sm:justify-start gap-2">
+      {/* Period Selector */}
+      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="inline-flex rounded-lg bg-slate-200/70 dark:bg-slate-800/80 p-0.5 self-start">
+            <button
+              type="button"
+              onClick={() => setPeriodMode('month')}
+              className={`min-h-[36px] px-4 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                periodMode === 'month'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              {t.report.byMonth}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPeriodMode('custom')}
+              className={`min-h-[36px] px-4 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                periodMode === 'custom'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              {t.report.customPeriod}
+            </button>
+          </div>
+
+          {periodMode === 'month' && (
+            <div className="inline-flex items-center gap-1 self-start sm:self-auto">
               <button
                 type="button"
                 onClick={onPrevMonth}
-                aria-label="Mês anterior"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-slate-100 dark:bg-[#1C222D] border border-slate-200 dark:border-[#1F2733] cursor-pointer"
+                aria-label={t.calendar.prevMonthAria}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
-                <ChevronLeft className="w-4 h-4" />
+                <ChevronLeft className="w-5 h-5" />
               </button>
-              <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-[#F3F4F6] px-2">
+              <span className="min-w-[144px] text-center text-sm font-semibold text-slate-900 dark:text-slate-100">
                 {monthLabel}
-              </h2>
+              </span>
               <button
                 type="button"
                 onClick={onNextMonth}
-                aria-label="Próximo mês"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-slate-100 dark:bg-[#1C222D] border border-slate-200 dark:border-[#1F2733] cursor-pointer"
+                aria-label={t.calendar.nextMonthAria}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
-                <ChevronRight className="w-4 h-4" />
+                <ChevronRight className="w-5 h-5" />
               </button>
             </div>
+          )}
+        </div>
 
-            <div className="flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                disabled={activeShifts.length === 0}
-                onClick={handleExportPDF}
-                className="flex-1 sm:flex-none min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#132D5E] border border-[#2979FF]/40 text-[#60A5FA] hover:bg-[#2979FF] hover:text-white text-xs font-bold transition-colors disabled:opacity-40 cursor-pointer"
-              >
-                <FileText className="w-4 h-4" />
-                PDF
-              </button>
-              <button
-                type="button"
-                disabled={activeShifts.length === 0}
-                onClick={handleExportCSV}
-                className="flex-1 sm:flex-none min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F3529] border border-[#34D399]/40 text-[#34D399] hover:bg-[#34D399] hover:text-[#0B0E13] text-xs font-bold transition-colors disabled:opacity-40 cursor-pointer"
-              >
-                <FileSpreadsheet className="w-4 h-4" />
-                CSV
-              </button>
-              <button
-                type="button"
-                disabled={activeShifts.length === 0 || isSharing}
-                onClick={handleShare}
-                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#1C222D] border border-slate-200 dark:border-[#1F2733] text-slate-700 dark:text-[#F3F4F6] hover:bg-slate-200 dark:hover:bg-[#283242] text-xs font-bold transition-colors disabled:opacity-40 cursor-pointer"
-                title={t.report.share}
-              >
-                <Share2 className="w-4 h-4" />
-                <span className="hidden sm:inline">{t.report.share}</span>
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-[#2979FF]" />
-                <h2 className="text-base font-bold text-slate-900 dark:text-[#F3F4F6]">
-                  {t.report.customPeriod}: <span className="font-mono text-[#60A5FA]">{periodLabel}</span>
-                </h2>
-              </div>
-
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  disabled={activeShifts.length === 0}
-                  onClick={handleExportPDF}
-                  className="flex-1 sm:flex-none min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#132D5E] border border-[#2979FF]/40 text-[#60A5FA] hover:bg-[#2979FF] hover:text-white text-xs font-bold transition-colors disabled:opacity-40 cursor-pointer"
-                >
-                  <FileText className="w-4 h-4" />
-                  PDF
-                </button>
-                <button
-                  type="button"
-                  disabled={activeShifts.length === 0}
-                  onClick={handleExportCSV}
-                  className="flex-1 sm:flex-none min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F3529] border border-[#34D399]/40 text-[#34D399] hover:bg-[#34D399] hover:text-[#0B0E13] text-xs font-bold transition-colors disabled:opacity-40 cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-4 h-4" />
-                  CSV
-                </button>
-                <button
-                  type="button"
-                  disabled={activeShifts.length === 0 || isSharing}
-                  onClick={handleShare}
-                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#1C222D] border border-slate-200 dark:border-[#1F2733] text-slate-700 dark:text-[#F3F4F6] hover:bg-slate-200 dark:hover:bg-[#283242] text-xs font-bold transition-colors disabled:opacity-40 cursor-pointer"
-                  title={t.report.share}
-                >
-                  <Share2 className="w-4 h-4" />
-                  <span className="hidden sm:inline">{t.report.share}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Date Pickers */}
-            <div className="grid grid-cols-2 gap-3 pt-1">
+        {periodMode === 'custom' && (
+          <div className="space-y-3 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-500 dark:text-[#9CA3AF] mb-1">
+                <label
+                  htmlFor="report-start"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
                   {t.report.startDate}
                 </label>
                 <input
+                  id="report-start"
                   type="date"
                   value={customStart}
                   onChange={(e) => setCustomStart(e.target.value)}
-                  className="w-full px-3 py-2 text-xs font-mono tabular-nums rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13] text-slate-900 dark:text-[#F3F4F6]"
+                  className="w-full min-h-[44px] px-3 text-sm font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-500 dark:text-[#9CA3AF] mb-1">
+                <label
+                  htmlFor="report-end"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
                   {t.report.endDate}
                 </label>
                 <input
+                  id="report-end"
                   type="date"
                   value={customEnd}
                   onChange={(e) => setCustomEnd(e.target.value)}
-                  className="w-full px-3 py-2 text-xs font-mono tabular-nums rounded-xl border border-slate-200 dark:border-[#1F2733] bg-slate-50 dark:bg-[#0B0E13] text-slate-900 dark:text-[#F3F4F6]"
+                  className="w-full min-h-[44px] px-3 text-sm font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
                 />
               </div>
             </div>
 
-            {/* Quick Shortcuts */}
-            <div className="flex items-center gap-1.5 flex-wrap pt-1">
-              <span className="text-[11px] text-slate-400 dark:text-[#9CA3AF] mr-1">Atalhos:</span>
-              <button
-                type="button"
-                onClick={() => applyQuickRange('14d')}
-                className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-slate-100 dark:bg-[#1C222D] hover:bg-[#132D5E] text-slate-700 dark:text-[#F3F4F6] hover:text-[#60A5FA] cursor-pointer"
-              >
-                {t.report.shortcuts.days14}
-              </button>
-              <button
-                type="button"
-                onClick={() => applyQuickRange('30d')}
-                className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-slate-100 dark:bg-[#1C222D] hover:bg-[#132D5E] text-slate-700 dark:text-[#F3F4F6] hover:text-[#60A5FA] cursor-pointer"
-              >
-                {t.report.shortcuts.days30}
-              </button>
-              <button
-                type="button"
-                onClick={() => applyQuickRange('7d')}
-                className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-slate-100 dark:bg-[#1C222D] hover:bg-[#132D5E] text-slate-700 dark:text-[#F3F4F6] hover:text-[#60A5FA] cursor-pointer"
-              >
-                {t.report.shortcuts.days7}
-              </button>
-              <button
-                type="button"
-                onClick={() => applyQuickRange('this_month')}
-                className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-slate-100 dark:bg-[#1C222D] hover:bg-[#132D5E] text-slate-700 dark:text-[#F3F4F6] hover:text-[#60A5FA] cursor-pointer"
-              >
-                {t.report.shortcuts.thisMonth}
-              </button>
-              <button
-                type="button"
-                onClick={() => applyQuickRange('last_month')}
-                className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-slate-100 dark:bg-[#1C222D] hover:bg-[#132D5E] text-slate-700 dark:text-[#F3F4F6] hover:text-[#60A5FA] cursor-pointer"
-              >
-                {t.report.shortcuts.lastMonth}
-              </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { id: '7d', label: t.report.shortcuts.days7 },
+                  { id: '14d', label: t.report.shortcuts.days14 },
+                  { id: '30d', label: t.report.shortcuts.days30 },
+                  { id: 'this_month', label: t.report.shortcuts.thisMonth },
+                  { id: 'last_month', label: t.report.shortcuts.lastMonth },
+                ] as const
+              ).map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyQuickRange(preset.id)}
+                  className="min-h-[34px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {preset.label}
+                </button>
+              ))}
             </div>
+
+            {isInvalidRange && (
+              <p className="text-xs font-medium text-red-600 dark:text-red-400">
+                {t.report.invalidRange}
+              </p>
+            )}
           </div>
         )}
-      </div>
+      </section>
 
-      {/* KPI Panel */}
-      <div className="bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-[20px] p-5 space-y-4">
-        <div className="flex items-baseline justify-between flex-wrap gap-2">
-          <div>
-            <p className="text-xs font-medium text-slate-500 dark:text-[#9CA3AF]">
-              {t.report.kpiTotalPay}
+      {/* 3 Primary KPI Numbers */}
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {t.report.kpiTotalPay}
+          </p>
+          <p className="mt-2 text-3xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+            {formatMoney(kpis.totalPay, currency)}
+          </p>
+          {kpis.paidMinutes > 0 && (
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+              {t.report.avgRateInline.replace('{rate}', formatMoney(kpis.realHourlyAvg, currency))}
             </p>
-            <p className="font-mono text-3xl sm:text-4xl font-bold tabular-nums text-[#34D399] mt-0.5">
-              {formatMoney(kpis.totalPay, currency)}
-            </p>
-          </div>
-          <div className="text-right">
-            <p className="text-[11px] text-slate-500 dark:text-[#9CA3AF]">{t.report.kpiAvgRate}</p>
-            <p className="font-mono text-base font-bold tabular-nums text-[#60A5FA]">
-              {formatMoney(kpis.realHourlyAvg, currency)}/h
-            </p>
-          </div>
+          )}
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-3 border-t border-slate-100 dark:border-[#1F2733]">
-          <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#1C222D]">
-            <p className="text-[11px] text-slate-500 dark:text-[#9CA3AF]">Salário Base</p>
-            <p className="font-mono text-sm font-bold tabular-nums text-[#60A5FA] mt-0.5">
-              {formatMoney(kpis.basePay, currency)}
-            </p>
-          </div>
-          <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#1C222D]">
-            <p className="text-[11px] text-slate-500 dark:text-[#9CA3AF]">{t.report.kpiTips}</p>
-            <p className="font-mono text-sm font-bold tabular-nums text-[#34D399] mt-0.5">
-              {formatMoney(kpis.tips, currency)}
-            </p>
-          </div>
-          <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#1C222D]">
-            <p className="text-[11px] text-slate-500 dark:text-[#9CA3AF]">{t.report.kpiHours}</p>
-            <p className="font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-[#F3F4F6] mt-0.5">
-              {formatDurationHM(kpis.paidMinutes)}
-            </p>
-          </div>
-          <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#1C222D]">
-            <p className="text-[11px] text-slate-500 dark:text-[#9CA3AF]">Pausas</p>
-            <p className="font-mono text-sm font-bold tabular-nums text-[#FBBF24] mt-0.5">
-              {kpis.breakMinutes}m
-            </p>
-          </div>
-          <div className="col-span-2 sm:col-span-1 p-3 rounded-xl bg-slate-50 dark:bg-[#1C222D]">
-            <p className="text-[11px] text-slate-500 dark:text-[#9CA3AF]">Turnos</p>
-            <p className="font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-[#F3F4F6] mt-0.5">
-              {kpis.count}
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Stacked Bar Chart by Worked Day */}
-      <div className="bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-[20px] p-5 space-y-4">
-        <div className="flex items-center justify-between flex-wrap gap-2">
-          <h3 className="text-sm font-bold text-slate-900 dark:text-[#F3F4F6]">
-            Ganhos por Dia Trabalhado
-          </h3>
-          <div className="flex items-center gap-3 text-[11px] font-medium">
-            <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-[#9CA3AF]">
-              <span className="w-2.5 h-2.5 rounded-xs bg-[#2979FF]" />
-              Salário Base
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-[#9CA3AF]">
-              <span className="w-2.5 h-2.5 rounded-xs bg-[#34D399]" />
-              Tips
-            </span>
-          </div>
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {t.report.kpiHours}
+          </p>
+          <p className="mt-2 text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+            {formatDurationHM(kpis.paidMinutes)}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            {formatShiftCount(kpis.count)}
+          </p>
         </div>
 
-        {byDay.length === 0 ? (
-          <p className="text-xs text-slate-500 dark:text-[#9CA3AF] py-8 text-center">
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {t.report.kpiTips}
+          </p>
+          <p className="mt-2 text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+            {formatMoney(kpis.tips, currency)}
+          </p>
+        </div>
+      </section>
+
+      {activeShifts.length === 0 ? (
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 text-center space-y-1.5">
+          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             {t.report.noShifts}
           </p>
-        ) : (
-          <>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {t.report.noShiftsDesc}
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* Clean Daily Earnings Chart */}
+          <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {t.report.chartTitle}
+              </h2>
+              {activeDayDetail && (
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                  <span className="font-sans">
+                    {formatShiftDateWorkLog(activeDayDetail.date, lang)}
+                  </span>{' '}
+                  · {formatDurationHM(activeDayDetail.paidMin)} ·{' '}
+                  <strong className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                    {formatMoney(activeDayDetail.total, currency)}
+                  </strong>
+                </p>
+              )}
+            </div>
+
             <div className="overflow-x-auto pb-1">
-              <div className="flex items-end gap-2 h-44 min-w-max px-1">
+              <div className="flex items-end gap-2 min-w-fit h-40 pt-2">
                 {byDay.map((d) => {
-                  const basePct = (d.base / maxDayTotal) * 100;
-                  const tipsPct = (d.tips / maxDayTotal) * 100;
-                  const active = activeDayDetail?.date === d.date;
+                  const pct = Math.max(8, Math.round((d.total / maxDayTotal) * 100));
+                  const isActiveDay = activeDayDetail?.date === d.date;
                   return (
                     <button
                       key={d.date}
                       type="button"
                       onClick={() => setSelectedDayIso(d.date)}
-                      className={`w-9 flex flex-col items-center gap-1.5 group cursor-pointer ${
-                        active ? 'opacity-100' : 'opacity-80 hover:opacity-100'
-                      }`}
+                      className="flex flex-col items-center gap-1.5 w-8 sm:w-9 h-full justify-end group cursor-pointer"
                     >
-                      <div className="w-6 h-34 bg-slate-100 dark:bg-[#0B0E13] rounded-lg overflow-hidden flex flex-col justify-end p-0.5 border border-slate-200/70 dark:border-[#1F2733]">
-                        {d.tips > 0 && (
-                          <div
-                            className="w-full bg-[#34D399] rounded-t-xs transition-all"
-                            style={{ height: `${Math.max(4, tipsPct)}%` }}
-                          />
-                        )}
-                        {d.base > 0 && (
-                          <div
-                            className="w-full bg-[#2979FF] rounded-b-xs transition-all"
-                            style={{ height: `${Math.max(4, basePct)}%` }}
-                          />
-                        )}
+                      <div className="w-full flex-1 flex items-end">
+                        <div
+                          className={`w-full rounded-t-md transition-colors ${
+                            isActiveDay
+                              ? 'bg-sky-700 dark:bg-sky-400'
+                              : 'bg-sky-700/25 dark:bg-sky-400/25 group-hover:bg-sky-700/50 dark:group-hover:bg-sky-400/50'
+                          }`}
+                          style={{ height: `${pct}%` }}
+                        />
                       </div>
                       <span
-                        className={`font-mono text-[10px] tabular-nums ${
-                          active
-                            ? 'text-[#60A5FA] font-bold'
-                            : 'text-slate-500 dark:text-[#9CA3AF]'
+                        className={`text-[11px] font-mono tabular-nums ${
+                          isActiveDay
+                            ? 'font-bold text-slate-900 dark:text-slate-100'
+                            : 'text-slate-500 dark:text-slate-400'
                         }`}
                       >
                         {d.dayNum}
@@ -544,140 +458,111 @@ export function ReportView({
                 })}
               </div>
             </div>
+          </section>
 
-            {activeDayDetail && (
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#1C222D] border border-slate-200 dark:border-[#1F2733] flex items-center justify-between flex-wrap gap-2 text-xs font-mono tabular-nums">
-                <span className="font-bold text-slate-900 dark:text-[#F3F4F6]">
-                  Dia {formatDateBR(activeDayDetail.date)} ({formatDurationHM(activeDayDetail.paidMin)})
-                </span>
-                <div className="flex items-center gap-3">
-                  <span className="text-[#60A5FA]">
-                    Base: {formatMoney(activeDayDetail.base, currency)}
-                  </span>
-                  <span className="text-[#34D399]">
-                    Tips: {formatMoney(activeDayDetail.tips, currency)}
-                  </span>
-                  <span className="font-bold text-slate-900 dark:text-[#F3F4F6]">
-                    Total: {formatMoney(activeDayDetail.total, currency)}
-                  </span>
-                </div>
+          {/* Single Grouping Selector + Table */}
+          <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {t.report.groupByLabel}
+              </span>
+              <div
+                role="tablist"
+                aria-label={t.report.groupByLabel}
+                className="inline-flex items-center rounded-lg bg-slate-200/70 dark:bg-slate-800/80 p-0.5"
+              >
+                {(
+                  [
+                    { key: 'week', label: t.report.groupWeek },
+                    { key: 'job', label: t.report.groupJob },
+                    { key: 'day', label: t.report.groupDay },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={groupBy === opt.key}
+                    onClick={() => setGroupBy(opt.key)}
+                    className={`min-h-[34px] px-3.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      groupBy === opt.key
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
-            )}
-          </>
-        )}
-      </div>
-
-      {/* Groupings: Weekly & By Job */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-[20px] p-5 space-y-3">
-          <h3 className="text-sm font-bold text-slate-900 dark:text-[#F3F4F6]">
-            {t.report.weeklyBreakdown}
-          </h3>
-          {byWeek.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-[#9CA3AF]">{t.report.noShifts}</p>
-          ) : (
-            <div className="space-y-2">
-              {byWeek.map((w) => (
-                <div
-                  key={w.week}
-                  className="p-3 rounded-xl bg-slate-50 dark:bg-[#1C222D] flex items-center justify-between text-xs"
-                >
-                  <div>
-                    <span className="font-bold text-slate-900 dark:text-[#F3F4F6]">
-                      Semana {w.week}
-                    </span>
-                    <span className="text-slate-500 dark:text-[#9CA3AF] ml-2">
-                      {w.count} turno(s) · {formatDurationHM(w.paidMin)}
-                    </span>
-                  </div>
-                  <span className="font-mono font-bold tabular-nums text-[#34D399]">
-                    {formatMoney(w.total, currency)}
-                  </span>
-                </div>
-              ))}
             </div>
-          )}
-        </div>
 
-        <div className="bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-[20px] p-5 space-y-3">
-          <h3 className="text-sm font-bold text-slate-900 dark:text-[#F3F4F6]">
-            {t.report.workplaceBreakdown}
-          </h3>
-          {byJob.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-[#9CA3AF]">{t.report.noShifts}</p>
-          ) : (
-            <div className="space-y-2">
-              {byJob.map((j) => (
-                <div
-                  key={j.name}
-                  className="p-3 rounded-xl bg-slate-50 dark:bg-[#1C222D] flex items-center justify-between gap-3 text-xs"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className="w-7 h-7 rounded-full text-[10px] font-bold text-white flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: j.color }}
-                    >
-                      {j.initials}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="font-bold text-slate-900 dark:text-[#F3F4F6] truncate">
-                        {j.name}
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {groupBy === 'week' &&
+                byWeek.map((w) => (
+                  <div
+                    key={w.week}
+                    className="px-5 py-3.5 flex items-center justify-between gap-3"
+                  >
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {t.report.weekLabel.replace('{num}', String(w.week))}
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-[#9CA3AF]">
-                        {j.count} turno(s) · {formatDurationHM(j.paidMin)}
+                      <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                        <span className="font-sans">{formatShiftCount(w.count)}</span> ·{' '}
+                        {formatDurationHM(w.paidMin)}
                       </p>
                     </div>
+                    <p className="text-sm font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                      {formatMoney(w.total, currency)}
+                    </p>
                   </div>
-                  <span className="font-mono font-bold tabular-nums text-[#34D399] shrink-0">
-                    {formatMoney(j.total, currency)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+                ))}
 
-      {/* Worked Days List */}
-      <div className="bg-white dark:bg-[#141922] border border-slate-200 dark:border-[#1F2733] rounded-[20px] p-5 space-y-3">
-        <h3 className="text-sm font-bold text-slate-900 dark:text-[#F3F4F6]">
-          {t.report.shiftsList} ({activeShifts.length})
-        </h3>
-        {activeShifts.length === 0 ? (
-          <p className="text-xs text-slate-500 dark:text-[#9CA3AF]">{t.report.noShifts}</p>
-        ) : (
-          <div className="divide-y divide-slate-100 dark:divide-[#1F2733] max-h-96 overflow-y-auto">
-            {activeShifts
-              .slice()
-              .reverse()
-              .map((s) => (
-                <div
-                  key={s.id}
-                  className="py-2.5 flex items-center justify-between gap-3 text-xs"
-                >
-                  <div className="min-w-0">
-                    <p className="font-mono font-semibold text-slate-900 dark:text-[#F3F4F6]">
-                      {formatDateBR(s.date)} · <span className="text-slate-500 dark:text-[#9CA3AF] font-normal">{s.jobName} ({s.startTime} - {s.endTime})</span>
-                    </p>
-                    <p className="text-[11px] text-slate-400">
-                      Pausa {s.breakMinutes}m · {formatDurationHM(s.paidMinutes)} pagas
-                    </p>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <p className="font-mono font-bold tabular-nums text-[#34D399]">
-                      {formatMoney(s.totalPay, currency)}
-                    </p>
-                    {s.tips > 0 && (
-                      <p className="font-mono text-[10px] text-[#34D399]/80">
-                        +{formatMoney(s.tips, currency)} tips
+              {groupBy === 'job' &&
+                byJob.map((j) => (
+                  <div
+                    key={j.name}
+                    className="px-5 py-3.5 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {j.name}
                       </p>
-                    )}
+                      <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                        <span className="font-sans">{formatShiftCount(j.count)}</span> ·{' '}
+                        {formatDurationHM(j.paidMin)}
+                      </p>
+                    </div>
+                    <p className="text-sm font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400 shrink-0">
+                      {formatMoney(j.total, currency)}
+                    </p>
                   </div>
-                </div>
-              ))}
-          </div>
-        )}
-      </div>
+                ))}
+
+              {groupBy === 'day' &&
+                byDay.map((d) => (
+                  <div
+                    key={d.date}
+                    className="px-5 py-3.5 flex items-center justify-between gap-3"
+                  >
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {formatShiftDateWorkLog(d.date, lang)}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                        <span className="font-sans">{formatShiftCount(d.count)}</span> ·{' '}
+                        {formatDurationHM(d.paidMin)}
+                      </p>
+                    </div>
+                    <p className="text-sm font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                      {formatMoney(d.total, currency)}
+                    </p>
+                  </div>
+                ))}
+            </div>
+          </section>
+        </>
+      )}
     </div>
   );
 }

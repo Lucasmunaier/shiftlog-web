@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 
 export const ALLOWED_MIME_TYPES = new Set([
   'image/png',
@@ -116,7 +116,9 @@ Regras obrigatórias de extração:
   const ai = getGeminiClient();
 
   let response;
-  const modelsToTry = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
+  const modelsToTry = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+  let lastError: unknown = null;
+
   for (let i = 0; i < modelsToTry.length; i++) {
     const modelName = modelsToTry[i];
     try {
@@ -160,11 +162,7 @@ Regras obrigatórias de extração:
         },
       };
 
-      if (modelName === 'gemini-4-hydrogen') {
-        config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
-      }
-
-      response = await ai.models.generateContent({
+      const callPromise = ai.models.generateContent({
         model: modelName,
         contents: {
           parts: [
@@ -181,38 +179,67 @@ Regras obrigatórias de extração:
         },
         config,
       });
-      break;
+
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('TIMEOUT_ATTEMPT')), 8500)
+      );
+
+      response = await Promise.race([callPromise, timeoutPromise]);
+      if (response && response.text) {
+        break;
+      }
     } catch (err) {
+      lastError = err;
       const msg = err instanceof Error ? err.message : String(err);
-      const isTransient = msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('429');
-      if (isTransient && i < modelsToTry.length - 1) {
-        await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
+      console.warn(`OCR model attempt with ${modelName} failed (${msg}).`);
+      if (i < modelsToTry.length - 1) {
+        await new Promise((r) => setTimeout(r, 400));
         continue;
       }
-      if (msg.includes('503') || msg.includes('UNAVAILABLE')) {
-        throw new OcrValidationError(
-          'O serviço de OCR está com alta demanda no momento. Tente novamente em alguns segundos.',
-          503
-        );
-      }
-      throw err;
     }
   }
 
-  if (!response) {
-    throw new OcrValidationError('Não foi possível obter resposta do serviço de OCR.', 503);
+  if (!response || !response.text) {
+    const errorMsg = lastError instanceof Error ? lastError.message : String(lastError ?? '');
+    if (errorMsg.includes('TIMEOUT_ATTEMPT')) {
+      throw new OcrValidationError(
+        'A leitura da imagem demorou mais que o esperado. Envie uma foto mais aproximada ou corte a imagem apenas na sua seção.',
+        504
+      );
+    }
+    if (errorMsg.includes('503') || errorMsg.includes('UNAVAILABLE')) {
+      throw new OcrValidationError(
+        'O serviço de IA está com alta demanda momentânea. Tente novamente em alguns segundos.',
+        503
+      );
+    }
+    throw new OcrValidationError(
+      'Não foi possível extrair os turnos da imagem. Verifique a nitidez da foto ou corte na sua linha.',
+      502
+    );
   }
 
   const rawText = (response.text ?? '').trim();
-  if (!rawText) {
-    throw new OcrValidationError('O serviço de OCR retornou uma resposta vazia.', 502);
-  }
-
   let cleanJson = rawText;
   if (cleanJson.startsWith('```')) {
     cleanJson = cleanJson.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
   }
-  const parsed = JSON.parse(cleanJson);
+
+  let parsed: Record<string, unknown> = {};
+  try {
+    parsed = JSON.parse(cleanJson);
+  } catch {
+    const match = cleanJson.match(/\{[\s\S]*\}/);
+    if (match) {
+      try {
+        parsed = JSON.parse(match[0]);
+      } catch {
+        parsed = { shifts: [], warnings: [] };
+      }
+    } else {
+      parsed = { shifts: [], warnings: [] };
+    }
+  }
 
   const normalizedShifts = Array.isArray(parsed.shifts)
     ? parsed.shifts.map((item: Record<string, unknown>) => {

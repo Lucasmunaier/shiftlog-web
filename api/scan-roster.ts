@@ -3,15 +3,15 @@ import { OcrRequestPayload, OcrValidationError, processScheduleOcr } from './_oc
 
 export const config = {
   maxDuration: 60,
-  api: {
-    bodyParser: {
-      sizeLimit: '10mb',
-    },
-  },
 };
 
 interface VercelRequest extends IncomingMessage {
   body?: unknown;
+}
+
+interface VercelResponse extends ServerResponse {
+  status?: (statusCode: number) => VercelResponse;
+  json?: (data: unknown) => void;
 }
 
 async function readJsonBody(req: VercelRequest): Promise<OcrRequestPayload> {
@@ -19,24 +19,68 @@ async function readJsonBody(req: VercelRequest): Promise<OcrRequestPayload> {
     return req.body as OcrRequestPayload;
   }
   if (typeof req.body === 'string') {
-    return JSON.parse(req.body) as OcrRequestPayload;
+    try {
+      return JSON.parse(req.body) as OcrRequestPayload;
+    } catch {
+      return {};
+    }
+  }
+  if (Buffer.isBuffer(req.body)) {
+    try {
+      return JSON.parse(req.body.toString('utf8')) as OcrRequestPayload;
+    } catch {
+      return {};
+    }
   }
 
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  // If stream is already finished or not readable, avoid hanging
+  if (req.readableEnded || (req as unknown as { complete?: boolean }).complete || !req.readable) {
+    return {};
   }
-  const raw = Buffer.concat(chunks).toString('utf8');
-  return raw ? (JSON.parse(raw) as OcrRequestPayload) : {};
+
+  return new Promise<OcrRequestPayload>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    const timeout = setTimeout(() => {
+      resolve({});
+    }, 2000);
+
+    req.on('data', (chunk) => {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    });
+
+    req.on('end', () => {
+      clearTimeout(timeout);
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        resolve(raw ? (JSON.parse(raw) as OcrRequestPayload) : {});
+      } catch (err) {
+        reject(new OcrValidationError('Corpo da requisição JSON inválido.', 400));
+      }
+    });
+
+    req.on('error', (err) => {
+      clearTimeout(timeout);
+      reject(err);
+    });
+  });
 }
 
-function sendJson(res: ServerResponse, statusCode: number, data: unknown): void {
-  res.statusCode = statusCode;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+function sendJson(res: VercelResponse, statusCode: number, data: unknown): void {
+  if (typeof res.status === 'function') {
+    const chain = res.status(statusCode);
+    if (chain && typeof chain.json === 'function') {
+      chain.json(data);
+      return;
+    }
+  }
+  if (!res.headersSent) {
+    res.statusCode = statusCode;
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  }
   res.end(JSON.stringify(data));
 }
 
-export default async function handler(req: VercelRequest, res: ServerResponse) {
+export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     return sendJson(res, 405, { error: 'Método não permitido.' });

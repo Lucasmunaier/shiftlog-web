@@ -1,10 +1,17 @@
-import React, { useState } from 'react';
-import { ArrowRight, Briefcase, Sparkles, UserCheck } from 'lucide-react';
-import { CURRENCIES, CurrencyCode, JOB_COLORS, JobInput, SCHEMA_LIMITS } from '../types/shiftlog';
+import { FormEvent, useState } from 'react';
+import {
+  CURRENCIES,
+  CurrencyCode,
+  JOB_COLORS,
+  JobInput,
+  LanguageCode,
+} from '../types/shiftlog';
 import { getJobInitials } from '../lib/dateUtils';
+import { getTranslations } from '../lib/i18n';
 
 interface OnboardingScreenProps {
   defaultName: string;
+  lang?: LanguageCode;
   onComplete: (data: {
     workerName: string;
     currency: CurrencyCode;
@@ -12,176 +19,211 @@ interface OnboardingScreenProps {
   }) => Promise<void>;
 }
 
-export function OnboardingScreen({ defaultName, onComplete }: OnboardingScreenProps) {
+export function OnboardingScreen({ defaultName, lang, onComplete }: OnboardingScreenProps) {
+  const effectiveLang: LanguageCode =
+    lang ||
+    (typeof window !== 'undefined'
+      ? ((localStorage.getItem('shiftlog_lang') as LanguageCode) || 'pt')
+      : 'pt');
+  const t = getTranslations(effectiveLang);
+
   const [workerName, setWorkerName] = useState(defaultName);
   const [currency, setCurrency] = useState<CurrencyCode>('EUR');
   const [jobName, setJobName] = useState('');
   const [hourlyRate, setHourlyRate] = useState('14.15');
-  const [defaultBreak, setDefaultBreak] = useState('30');
+  const [breakMinutes, setBreakMinutes] = useState('30');
+  const [unpaidBreak, setUnpaidBreak] = useState(true);
+  const [rateError, setRateError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!workerName.trim()) {
-      setErrorMsg('Informe o seu nome completo exatamente como aparece na escala.');
+    const safeJobName = jobName.trim();
+    const parsedRate = Number(hourlyRate.replace(',', '.'));
+
+    if (safeJobName && (!Number.isFinite(parsedRate) || parsedRate < 0)) {
+      setRateError(t.onboarding.rateError);
       return;
     }
 
+    setRateError(null);
     setIsSaving(true);
-    setErrorMsg(null);
     try {
-      const trimmedJob = jobName.trim();
-      const firstJob: JobInput | undefined = trimmedJob
-        ? {
-            name: trimmedJob,
-            initials: getJobInitials(trimmedJob),
-            hourlyRate: Math.max(0, Number(hourlyRate.replace(',', '.')) || 0),
-            defaultBreakMinutes: Math.max(0, Math.round(Number(defaultBreak) || 0)),
-            unpaidBreak: true,
-            color: JOB_COLORS[0],
-          }
-        : undefined;
-
+      let firstJob: JobInput | undefined;
+      if (safeJobName) {
+        firstJob = {
+          name: safeJobName,
+          initials: getJobInitials(safeJobName),
+          hourlyRate: Math.max(0, Number.isFinite(parsedRate) ? parsedRate : 14.15),
+          defaultBreakMinutes: Math.max(0, Math.round(Number(breakMinutes) || 0)),
+          unpaidBreak,
+          color: JOB_COLORS[0],
+        };
+      }
       await onComplete({
         workerName: workerName.trim(),
         currency,
         firstJob,
       });
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erro ao salvar configuração inicial.');
     } finally {
       setIsSaving(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-[#0B0E13] text-[#F3F4F6] flex items-center justify-center p-4 sm:p-6">
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-lg bg-[#141922] border border-[#1F2733] rounded-[24px] p-6 sm:p-8 shadow-2xl space-y-6"
-      >
-        <div>
-          <p className="text-xs font-semibold text-[#60A5FA] mb-1">Configuração Inicial</p>
-          <h1 className="text-2xl font-bold text-[#F3F4F6]">Bem-vindo ao ShiftLog</h1>
-          <p className="text-xs text-[#9CA3AF] mt-1 leading-relaxed">
-            Configure seu nome na escala e moeda padrão antes de começar. Você poderá alterar tudo depois em Settings.
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex items-center justify-center p-5">
+      <div className="w-full max-w-md space-y-6">
+        <div className="space-y-1.5 text-center">
+          <div className="w-11 h-11 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs mx-auto flex items-center justify-center mb-3">
+            <img src="/icon.svg" alt="ShiftLog" className="w-6 h-6" />
+          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            {t.onboarding.title}
+          </h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            {t.onboarding.subtitle}
           </p>
         </div>
 
-        {errorMsg && (
-          <div
-            role="alert"
-            className="p-3 rounded-xl bg-[#3B181C] border border-[#F87171]/40 text-xs text-[#F87171]"
-          >
-            {errorMsg}
-          </div>
-        )}
-
-        {/* 1. Worker Name */}
-        <div className="p-4 rounded-2xl bg-[#1C222D] border border-[#1F2733] space-y-2.5">
-          <label
-            htmlFor="onboarding-worker-name"
-            className="flex items-center gap-2 text-xs font-semibold text-[#F3F4F6]"
-          >
-            <UserCheck className="w-4 h-4 text-[#60A5FA]" />
-            Nome na escala do restaurante *
-          </label>
-          <input
-            id="onboarding-worker-name"
-            type="text"
-            required
-            maxLength={SCHEMA_LIMITS.NAME_MAX}
-            value={workerName}
-            onChange={(e) => setWorkerName(e.target.value)}
-            placeholder="Ex: Lucas Munaier ou LUCAS"
-            className="w-full px-3.5 py-2.5 text-sm rounded-xl bg-[#0B0E13] border border-[#1F2733] text-[#F3F4F6] placeholder-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#2979FF]"
-          />
-          <p className="text-[11px] text-[#9CA3AF]">
-            Usado pelo leitor OCR para filtrar apenas os seus turnos ao enviar uma foto da escala.
-          </p>
-        </div>
-
-        {/* 2. Currency Chips */}
-        <div className="space-y-2.5">
-          <span className="block text-xs font-semibold text-[#F3F4F6]">Moeda padrão</span>
-          <div className="grid grid-cols-3 gap-2">
-            {CURRENCIES.map((c) => {
-              const active = currency === c.code;
-              return (
-                <button
-                  key={c.code}
-                  type="button"
-                  onClick={() => setCurrency(c.code)}
-                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-mono font-semibold transition-colors cursor-pointer border ${
-                    active
-                      ? 'bg-[#132D5E] border-[#2979FF] text-[#60A5FA]'
-                      : 'bg-[#1C222D] border-[#1F2733] text-[#9CA3AF] hover:text-[#F3F4F6]'
-                  }`}
-                >
-                  {c.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* 3. Optional First Job */}
-        <div className="p-4 rounded-2xl bg-[#1C222D] border border-[#1F2733] space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-2 text-xs font-semibold text-[#F3F4F6]">
-              <Briefcase className="w-4 h-4 text-[#34D399]" />
-              Primeiro local de trabalho (opcional)
-            </span>
-            <span className="text-[11px] text-[#9CA3AF]">Opcional</span>
-          </div>
-
-          <input
-            type="text"
-            maxLength={SCHEMA_LIMITS.NAME_MAX}
-            value={jobName}
-            onChange={(e) => setJobName(e.target.value)}
-            placeholder="Nome do restaurante (ex: Coqbull)"
-            className="w-full px-3.5 py-2.5 text-sm rounded-xl bg-[#0B0E13] border border-[#1F2733] text-[#F3F4F6] placeholder-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#2979FF]"
-          />
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] text-[#9CA3AF] mb-1">Valor/hora padrão</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={hourlyRate}
-                onChange={(e) => setHourlyRate(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-xl bg-[#0B0E13] border border-[#1F2733] text-[#F3F4F6] focus:outline-none focus:ring-2 focus:ring-[#2979FF]"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] text-[#9CA3AF] mb-1">Pausa padrão (min)</label>
-              <input
-                type="number"
-                step="5"
-                min="0"
-                max="480"
-                value={defaultBreak}
-                onChange={(e) => setDefaultBreak(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-xl bg-[#0B0E13] border border-[#1F2733] text-[#F3F4F6] focus:outline-none focus:ring-2 focus:ring-[#2979FF]"
-              />
-            </div>
-          </div>
-        </div>
-
-        <button
-          type="submit"
-          disabled={isSaving}
-          className="w-full min-h-[48px] flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#2979FF] hover:bg-[#1E66E5] text-white text-sm font-semibold transition-colors disabled:opacity-60 cursor-pointer"
+        <form
+          onSubmit={handleSubmit}
+          className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xs space-y-5"
         >
-          <Sparkles className="w-4 h-4" />
-          {isSaving ? 'Salvando...' : 'Entrar no ShiftLog'}
-          <ArrowRight className="w-4 h-4" />
-        </button>
-      </form>
+          {/* Basic Profile */}
+          <div className="space-y-3">
+            <div>
+              <label
+                htmlFor="onboard-worker-name"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+              >
+                {t.onboarding.workerNameLabel}
+              </label>
+              <input
+                id="onboard-worker-name"
+                type="text"
+                value={workerName}
+                onChange={(e) => setWorkerName(e.target.value)}
+                placeholder={t.onboarding.workerNamePlaceholder}
+                className="w-full min-h-[44px] px-3.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
+              />
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {t.onboarding.workerNameHelp}
+              </p>
+            </div>
+
+            <div>
+              <label
+                htmlFor="onboard-currency"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+              >
+                {t.onboarding.currencyLabel}
+              </label>
+              <select
+                id="onboard-currency"
+                value={currency}
+                onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
+                className="w-full min-h-[44px] px-3.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
+              >
+                {CURRENCIES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Optional First Job */}
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+            <div className="space-y-0.5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                {t.onboarding.firstJobSection}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {t.onboarding.skipHint}
+              </p>
+            </div>
+
+            <div>
+              <label
+                htmlFor="onboard-job-name"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+              >
+                {t.onboarding.jobNameLabel}
+              </label>
+              <input
+                id="onboard-job-name"
+                type="text"
+                value={jobName}
+                onChange={(e) => setJobName(e.target.value)}
+                placeholder={t.onboarding.jobNamePlaceholder}
+                className="w-full min-h-[44px] px-3.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="onboard-rate"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  {t.onboarding.hourlyRateLabel}
+                </label>
+                <input
+                  id="onboard-rate"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={hourlyRate}
+                  onChange={(e) => {
+                    setHourlyRate(e.target.value);
+                    if (rateError) setRateError(null);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
+                />
+                {rateError && (
+                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">{rateError}</p>
+                )}
+              </div>
+              <div>
+                <label
+                  htmlFor="onboard-break"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  {t.onboarding.breakLabel}
+                </label>
+                <input
+                  id="onboard-break"
+                  type="number"
+                  min="0"
+                  max="480"
+                  value={breakMinutes}
+                  onChange={(e) => setBreakMinutes(e.target.value)}
+                  className="w-full min-h-[44px] px-3.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={unpaidBreak}
+                onChange={(e) => setUnpaidBreak(e.target.checked)}
+                className="w-4 h-4 accent-sky-700 rounded"
+              />
+              <span>{t.onboarding.unpaidBreakLabel}</span>
+            </label>
+          </div>
+
+          <button
+            type="submit"
+            disabled={isSaving}
+            className="w-full min-h-[48px] rounded-xl bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            {isSaving ? t.onboarding.saving : t.onboarding.submit}
+          </button>
+        </form>
+      </div>
     </div>
   );
 }
