@@ -180,6 +180,27 @@ function ShiftLogApp() {
     }
   }, [jobs, selectedJobFilter]);
 
+  const [hasSyncedLatestMonth, setHasSyncedLatestMonth] = useState(false);
+
+  useEffect(() => {
+    if (!hasSyncedLatestMonth && shifts.length > 0) {
+      const latestDate = shifts[0].date;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(latestDate)) {
+        const [y, m] = latestDate.split('-').map(Number);
+        if (y && m) {
+          setCurrentYear(y);
+          setCurrentMonth(m - 1);
+          setHasSyncedLatestMonth(true);
+        }
+      }
+    }
+  }, [shifts, hasSyncedLatestMonth]);
+
+  const handleSelectYearMonth = (y: number, m: number) => {
+    setCurrentYear(y);
+    setCurrentMonth(m);
+  };
+
   const currentLanguage: LanguageCode =
     userProfile?.language ||
     (typeof window !== 'undefined'
@@ -535,6 +556,7 @@ function ShiftLogApp() {
                   lang={currentLanguage}
                   onPrevMonth={handlePrevMonth}
                   onNextMonth={handleNextMonth}
+                  onSelectYearMonth={handleSelectYearMonth}
                   onAddShiftForDate={(isoDate) => {
                     setEditingShift(null);
                     setShiftModalDate(isoDate);

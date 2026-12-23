@@ -121,20 +121,50 @@ export function ReportView({
 
   const byWeek = useMemo(() => {
     const map = new Map<
-      number,
-      { week: number; count: number; paidMin: number; tips: number; total: number }
+      string,
+      {
+        key: string;
+        week: number;
+        periodStr: string;
+        count: number;
+        paidMin: number;
+        tips: number;
+        total: number;
+        sortOrder: number;
+      }
     >();
     for (const s of activeShifts) {
-      const w = getWeekOfMonthIndex(s.date);
-      const cur = map.get(w) ?? { week: w, count: 0, paidMin: 0, tips: 0, total: 0 };
+      const [yStr, mStr, dStr] = s.date.split('-');
+      const y = Number(yStr) || year;
+      const m = Number(mStr) || monthIndex + 1;
+      const d = Number(dStr) || 1;
+      const daysInMonth = new Date(y, m, 0).getDate();
+      const w = Math.min(5, Math.ceil(d / 7));
+      const startDay = (w - 1) * 7 + 1;
+      const endDay = Math.min(daysInMonth, w * 7);
+      const mPadded = String(m).padStart(2, '0');
+      const periodStr = `${String(startDay).padStart(2, '0')}/${mPadded} – ${String(endDay).padStart(2, '0')}/${mPadded}`;
+      const groupKey = periodMode === 'month' ? String(w) : `${y}-${mPadded}-w${w}`;
+      const sortOrder = y * 1000 + m * 10 + w;
+
+      const cur = map.get(groupKey) ?? {
+        key: groupKey,
+        week: w,
+        periodStr,
+        count: 0,
+        paidMin: 0,
+        tips: 0,
+        total: 0,
+        sortOrder,
+      };
       cur.count += 1;
       cur.paidMin += s.paidMinutes;
       cur.tips += s.tips;
       cur.total += s.totalPay;
-      map.set(w, cur);
+      map.set(groupKey, cur);
     }
-    return Array.from(map.values()).sort((a, b) => a.week - b.week);
-  }, [activeShifts]);
+    return Array.from(map.values()).sort((a, b) => a.sortOrder - b.sortOrder);
+  }, [activeShifts, periodMode, year, monthIndex]);
 
   const byJob = useMemo(() => {
     const map = new Map<
@@ -500,12 +530,15 @@ export function ReportView({
               {groupBy === 'week' &&
                 byWeek.map((w) => (
                   <div
-                    key={w.week}
+                    key={w.key}
                     className="px-5 py-3.5 flex items-center justify-between gap-3"
                   >
                     <div>
                       <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        {t.report.weekLabel.replace('{num}', String(w.week))}
+                        {t.report.weekLabel.replace('{num}', String(w.week))}{' '}
+                        <span className="font-normal text-slate-500 dark:text-slate-400">
+                          ({w.periodStr})
+                        </span>
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                         <span className="font-sans">{formatShiftCount(w.count)}</span> ·{' '}

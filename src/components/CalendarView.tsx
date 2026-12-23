@@ -33,6 +33,7 @@ interface CalendarViewProps {
   lang?: LanguageCode;
   onPrevMonth: () => void;
   onNextMonth: () => void;
+  onSelectYearMonth?: (year: number, monthIndex: number) => void;
   onAddShiftForDate: (isoDate: string) => void;
   onEditShift: (shift: Shift) => void;
   onOpenOcr: () => void;
@@ -49,11 +50,14 @@ export function CalendarView({
   lang = 'pt',
   onPrevMonth,
   onNextMonth,
+  onSelectYearMonth,
   onAddShiftForDate,
   onEditShift,
   onOpenOcr,
 }: CalendarViewProps) {
   const t = getTranslations(lang);
+  const todayIso = getTodayIso();
+  const monthKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
 
   // Monthly grid is the calm default view; secondary choice persists
   const [mode, setMode] = useState<CalendarDisplayMode>(() => {
@@ -75,8 +79,87 @@ export function CalendarView({
     }
   };
 
-  const todayIso = getTodayIso();
+  // Compute latest registered records across all shifts in current filter
+  const latestRegistered = useMemo(() => {
+    if (shifts.length === 0) return null;
+    const sorted = [...shifts].sort((a, b) => {
+      const dCmp = b.date.localeCompare(a.date);
+      if (dCmp !== 0) return dCmp;
+      return b.startMillis - a.startMillis;
+    });
+
+    const latestShift = sorted[0];
+    const latestDate = latestShift.date;
+    const latestDateShifts = sorted.filter((s) => s.date === latestDate);
+    const latestDateMin = latestDateShifts.reduce((acc, s) => acc + s.paidMinutes, 0);
+    const latestDatePay = latestDateShifts.reduce((acc, s) => acc + s.totalPay, 0);
+
+    const [ly, lm, ld] = latestDate.split('-').map(Number);
+    const dt = new Date(ly, (lm || 1) - 1, ld || 1);
+    const dayOfWeek = dt.getDay(); // 0 Sun .. 6 Sat
+    const diffToMonday = (dayOfWeek + 6) % 7;
+    const monday = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() - diffToMonday);
+    const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+    const monIso = toIsoDate(monday);
+    const sunIso = toIsoDate(sunday);
+
+    const latestWeekShifts = sorted.filter((s) => s.date >= monIso && s.date <= sunIso);
+    const latestWeekMin = latestWeekShifts.reduce((acc, s) => acc + s.paidMinutes, 0);
+    const latestWeekPay = latestWeekShifts.reduce((acc, s) => acc + s.totalPay, 0);
+    const latestWeekPeriodStr = `${String(monday.getDate()).padStart(2, '0')}/${String(
+      monday.getMonth() + 1
+    ).padStart(2, '0')} – ${String(sunday.getDate()).padStart(2, '0')}/${String(
+      sunday.getMonth() + 1
+    ).padStart(2, '0')}`;
+
+    const latestMonthKey = `${ly}-${String(lm).padStart(2, '0')}`;
+    const latestMonthShifts = sorted.filter((s) => s.date.startsWith(latestMonthKey));
+    const latestMonthMin = latestMonthShifts.reduce((acc, s) => acc + s.paidMinutes, 0);
+    const latestMonthPay = latestMonthShifts.reduce((acc, s) => acc + s.totalPay, 0);
+    const monthNames =
+      lang === 'en'
+        ? MONTH_NAMES_LOWER_EN
+        : lang === 'es'
+        ? MONTH_NAMES_LOWER_ES
+        : MONTH_NAMES_LOWER_PT;
+    const mName = monthNames[(lm || 1) - 1] || '';
+    const latestMonthNameStr =
+      lang === 'en'
+        ? `${mName.charAt(0).toUpperCase() + mName.slice(1)} ${ly}`
+        : `${mName.charAt(0).toUpperCase() + mName.slice(1)} de ${ly}`;
+
+    return {
+      latestShift,
+      latestDate,
+      latestDateMin,
+      latestDatePay,
+      latestDateCount: latestDateShifts.length,
+      latestWeekPeriodStr,
+      latestWeekMin,
+      latestWeekPay,
+      latestWeekCount: latestWeekShifts.length,
+      latestWeekMonday: monday,
+      latestMonthKey,
+      latestMonthYear: ly,
+      latestMonthIndex: (lm || 1) - 1,
+      latestMonthNameStr,
+      latestMonthMin,
+      latestMonthPay,
+      latestMonthCount: latestMonthShifts.length,
+    };
+  }, [shifts, lang]);
+
+  const monthShifts = useMemo(
+    () => shifts.filter((s) => s.date.startsWith(monthKey)),
+    [shifts, monthKey]
+  );
+
+  const monthLatestShiftDate = useMemo(() => {
+    return monthShifts.length > 0 ? monthShifts[0].date : null;
+  }, [monthShifts]);
+
   const [selectedGridDate, setSelectedGridDate] = useState<string>(() => {
+    if (monthShifts.length > 0) return monthShifts[0].date;
     const todayPrefix = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
     return todayIso.startsWith(todayPrefix) ? todayIso : `${todayPrefix}-01`;
   });
@@ -97,6 +180,17 @@ export function CalendarView({
     return 'month';
   });
 
+  const [tableAnchorDate, setTableAnchorDate] = useState<Date>(() => {
+    if (shifts.length > 0) {
+      const sorted = [...shifts].sort((a, b) => b.date.localeCompare(a.date));
+      const [ly, lm, ld] = sorted[0].date.split('-').map(Number);
+      return new Date(ly, (lm || 1) - 1, ld || 1);
+    }
+    return new Date(year, monthIndex, 1);
+  });
+
+  const [sortAscending, setSortAscending] = useState<boolean>(true);
+
   const handleSetTablePeriod = (p: TablePeriodFilter) => {
     setTablePeriod(p);
     try {
@@ -104,19 +198,25 @@ export function CalendarView({
     } catch {
       // ignore storage errors
     }
+    if (p === 'week' && latestRegistered) {
+      setTableAnchorDate(latestRegistered.latestWeekMonday);
+    } else if (p === 'month' && latestRegistered) {
+      setTableAnchorDate(
+        new Date(latestRegistered.latestMonthYear, latestRegistered.latestMonthIndex, 1)
+      );
+    }
   };
-
-  const [tableAnchorDate, setTableAnchorDate] = useState<Date>(() => new Date(year, monthIndex, 1));
-  const [sortAscending, setSortAscending] = useState<boolean>(true);
-
-  const monthKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
 
   useEffect(() => {
     setTableAnchorDate(new Date(year, monthIndex, 1));
     if (!selectedGridDate.startsWith(monthKey)) {
-      setSelectedGridDate(todayIso.startsWith(monthKey) ? todayIso : `${monthKey}-01`);
+      if (monthLatestShiftDate) {
+        setSelectedGridDate(monthLatestShiftDate);
+      } else {
+        setSelectedGridDate(todayIso.startsWith(monthKey) ? todayIso : `${monthKey}-01`);
+      }
     }
-  }, [year, monthIndex, monthKey, todayIso, selectedGridDate]);
+  }, [year, monthIndex, monthKey, todayIso, selectedGridDate, monthLatestShiftDate]);
 
   const monthName =
     lang === 'en'
@@ -135,11 +235,6 @@ export function CalendarView({
       : lang === 'es'
       ? WEEKDAY_MON_FIRST_ES
       : WEEKDAY_MON_FIRST_PT;
-
-  const monthShifts = useMemo(
-    () => shifts.filter((s) => s.date.startsWith(monthKey)),
-    [shifts, monthKey]
-  );
 
   const shiftsByDate = useMemo(() => {
     const map = new Map<string, Shift[]>();
@@ -336,6 +431,38 @@ export function CalendarView({
     });
   };
 
+  const handleGoToLatestDate = () => {
+    if (!latestRegistered) return;
+    if (
+      onSelectYearMonth &&
+      (year !== latestRegistered.latestMonthYear ||
+        monthIndex !== latestRegistered.latestMonthIndex)
+    ) {
+      onSelectYearMonth(latestRegistered.latestMonthYear, latestRegistered.latestMonthIndex);
+    }
+    setSelectedGridDate(latestRegistered.latestDate);
+    handleSetMode('grid');
+  };
+
+  const handleGoToLatestWeek = () => {
+    if (!latestRegistered) return;
+    handleSetMode('table');
+    handleSetTablePeriod('week');
+    setTableAnchorDate(latestRegistered.latestWeekMonday);
+  };
+
+  const handleGoToLatestMonth = () => {
+    if (!latestRegistered) return;
+    if (
+      onSelectYearMonth &&
+      (year !== latestRegistered.latestMonthYear ||
+        monthIndex !== latestRegistered.latestMonthIndex)
+    ) {
+      onSelectYearMonth(latestRegistered.latestMonthYear, latestRegistered.latestMonthIndex);
+    }
+    handleSetMode('grid');
+  };
+
   const formatShiftCount = (count: number) =>
     count === 1
       ? t.common.shiftsSingular
@@ -383,7 +510,7 @@ export function CalendarView({
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
             {t.calendar.title}
           </h1>
-          {/* Single calm monthly summary (no duplicate KPI cards) */}
+          {/* Single calm monthly summary */}
           {mode !== 'table' && (
             <p className="text-sm text-slate-500 dark:text-slate-400 font-mono tabular-nums">
               {formatDurationHM(monthTotals.paidMin)} ·{' '}
@@ -415,6 +542,98 @@ export function CalendarView({
           </button>
         </div>
       </div>
+
+      {/* 3 Summary Cards: Última data, Última semana, Último mês */}
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {/* Card 1: Última data */}
+        <button
+          type="button"
+          onClick={handleGoToLatestDate}
+          className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 text-left hover:border-sky-600/50 dark:hover:border-sky-400/50 transition-colors cursor-pointer group shadow-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {t.calendar.lastRegisteredDate}
+            </span>
+            <span className="w-2 h-2 rounded-full bg-sky-600 dark:bg-sky-400 shrink-0" />
+          </div>
+          <p className="mt-1.5 text-base font-bold text-slate-900 dark:text-slate-100 group-hover:text-sky-700 dark:group-hover:text-sky-400 transition-colors truncate">
+            {latestRegistered
+              ? formatShiftDateWorkLog(latestRegistered.latestDate, lang)
+              : t.calendar.noShiftsRecorded}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            {latestRegistered ? (
+              <>
+                {formatDurationHM(latestRegistered.latestDateMin)} ·{' '}
+                <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                  {formatMoney(latestRegistered.latestDatePay, currency)}
+                </span>
+              </>
+            ) : (
+              '–'
+            )}
+          </p>
+        </button>
+
+        {/* Card 2: Última semana */}
+        <button
+          type="button"
+          onClick={handleGoToLatestWeek}
+          className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 text-left hover:border-sky-600/50 dark:hover:border-sky-400/50 transition-colors cursor-pointer group shadow-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {t.calendar.lastRegisteredWeek}
+            </span>
+            <span className="w-2 h-2 rounded-full bg-sky-600/60 dark:bg-sky-400/60 shrink-0" />
+          </div>
+          <p className="mt-1.5 text-base font-bold text-slate-900 dark:text-slate-100 group-hover:text-sky-700 dark:group-hover:text-sky-400 transition-colors truncate">
+            {latestRegistered ? latestRegistered.latestWeekPeriodStr : '–'}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            {latestRegistered ? (
+              <>
+                {formatDurationHM(latestRegistered.latestWeekMin)} ·{' '}
+                <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                  {formatMoney(latestRegistered.latestWeekPay, currency)}
+                </span>
+              </>
+            ) : (
+              '–'
+            )}
+          </p>
+        </button>
+
+        {/* Card 3: Último mês */}
+        <button
+          type="button"
+          onClick={handleGoToLatestMonth}
+          className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 text-left hover:border-sky-600/50 dark:hover:border-sky-400/50 transition-colors cursor-pointer group shadow-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {t.calendar.lastRegisteredMonth}
+            </span>
+            <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400 shrink-0" />
+          </div>
+          <p className="mt-1.5 text-base font-bold text-slate-900 dark:text-slate-100 group-hover:text-sky-700 dark:group-hover:text-sky-400 transition-colors truncate">
+            {latestRegistered ? latestRegistered.latestMonthNameStr : '–'}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            {latestRegistered ? (
+              <>
+                {formatDurationHM(latestRegistered.latestMonthMin)} ·{' '}
+                <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                  {formatMoney(latestRegistered.latestMonthPay, currency)}
+                </span>
+              </>
+            ) : (
+              '–'
+            )}
+          </p>
+        </button>
+      </section>
 
       {/* Controls Bar: Period Nav + Discreet "Ver como" Switcher */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
