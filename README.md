@@ -17,8 +17,13 @@ feito para quem trabalha por hora e recebe a escala em papel/foto.
   servidor, sobrevive a fechar o app.
 - **Relatórios** — KPIs, gráfico de ganhos por dia, agrupamento por semana
   real (seg–dom), trabalho ou dia; exportação PDF/CSV; **conferência de
-  payslip detalhada** (bruto, PAYE, USC, PRSI e líquido do payslip real vs.
-  estimado, linha a linha, salvo por período).
+  payslip por semana (seg–dom)** com seletor de semana: bruto, PAYE
+  (inclusive negativo, reembolso de tax credits), USC, PRSI e líquido do
+  payslip real vs. estimado daquela semana, linha a linha, salvo por
+  semana. **Importação do payslip em PDF** (formato Laser/Thesaurus,
+  inclusive protegido por senha — a senha é usada só no aparelho e nunca
+  é salva) ou por **foto** (OCR Gemini), com conferência dos valores
+  antes de salvar e detecção automática da semana pelo Period/data.
 - **Trabalhos** — múltiplos empregos com valor/hora, taxa de domingo, pausa
   padrão (descontada ou não) e cor.
 - **Definições** — perfil, tema claro/escuro, idioma (pt/en/es), moeda,

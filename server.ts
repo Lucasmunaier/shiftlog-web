@@ -4,6 +4,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { OcrValidationError, processScheduleOcr } from './api/_ocrSchedule';
+import { processPayslipOcr } from './api/_ocrPayslip';
 
 dotenv.config();
 
@@ -38,6 +39,24 @@ async function createServer() {
 
   app.post('/api/scan-roster', handleScanRoster);
   app.post('/api/ocr/schedule', handleScanRoster);
+
+  const handleScanPayslip = async (req: express.Request, res: express.Response) => {
+    try {
+      const result = await processPayslipOcr(req.body ?? {});
+      return res.json(result);
+    } catch (error) {
+      if (error instanceof OcrValidationError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      console.error('OCR payslip error:', error);
+      const message =
+        error instanceof Error ? error.message : 'Erro inesperado ao processar OCR do payslip.';
+      return res.status(500).json({ error: message });
+    }
+  };
+
+  app.post('/api/scan-payslip', handleScanPayslip);
+  app.post('/api/ocr/payslip', handleScanPayslip);
 
   const isProd = process.env.NODE_ENV === 'production';
 

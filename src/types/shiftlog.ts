@@ -8,10 +8,17 @@ export type TaxStatus = 'single' | 'married_one_income';
 /** Valores digitados do payslip real para conferência detalhada. */
 export interface PayslipCheckDetail {
   gross?: number;
+  /** Pode ser negativo (reembolso de tax credits acumulados). */
   paye?: number;
   usc?: number;
   prsi?: number;
   net?: number;
+  /** Horas do payslip (Units), quando importadas do PDF/foto. */
+  basicHours?: number;
+  sundayHours?: number;
+  /** Semana do ano (Period) e data de pagamento do payslip importado. */
+  periodWeek?: number;
+  payDate?: string;
 }
 
 export interface CurrencyConfig {
