@@ -21,7 +21,8 @@ feito para quem trabalha por hora e recebe a escala em papel/foto.
   padrão (descontada ou não) e cor.
 - **Definições** — perfil, tema claro/escuro, idioma (pt/en/es), moeda,
   limite semanal de horas e configuração do período de pagamento
-  (semanal/quinzenal/mensal, dia de fechamento e dia do pagamento).
+  (semanal/quinzenal/mensal, dia de fechamento e dia do pagamento;
+  padrão Irlanda: semanal segunda a domingo, pago na segunda-feira).
 
 Cada turno também pode ser adicionado ao Google Agenda pelo modal de edição.
 

@@ -368,10 +368,11 @@ export interface PayPeriodConfig {
   paydayDay: number; // monthly: 1-31; weekly/biweekly: weekday 1=Mon..7=Sun
 }
 
+// Ireland default: weekly period Monday-Sunday, paid the following Monday.
 export const DEFAULT_PAY_PERIOD: PayPeriodConfig = {
-  type: 'monthly',
-  closeDay: 0,
-  paydayDay: 1,
+  type: 'weekly',
+  closeDay: 7, // Sunday
+  paydayDay: 1, // Monday
 };
 
 export interface PayPeriodRange {
@@ -405,7 +406,7 @@ export function getCurrentPayPeriod(
 
   if (config.type === 'weekly' || config.type === 'biweekly') {
     const closeWeekday = Math.min(7, Math.max(1, Math.round(config.closeDay) || 7));
-    const paydayWeekday = Math.min(7, Math.max(1, Math.round(config.paydayDay) || 5));
+    const paydayWeekday = Math.min(7, Math.max(1, Math.round(config.paydayDay) || 1));
     // End = the close weekday of the week containing today (may be today or ahead).
     const { endIso: sunday } = getMonSunWeekRange(todayIso);
     endIso = addDaysIso(sunday, closeWeekday - 7);

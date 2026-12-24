@@ -130,8 +130,11 @@ function normalizeUserProfile(uid: string, raw: Record<string, unknown>, fallbac
         : Math.min(168, Math.max(0, Number(raw.weeklyHoursLimit) || 0)),
     payPeriodType: (['weekly', 'biweekly', 'monthly'].includes(String(raw.payPeriodType))
       ? raw.payPeriodType
-      : 'monthly') as PayPeriodType,
-    payPeriodCloseDay: Math.min(31, Math.max(0, Math.round(Number(raw.payPeriodCloseDay) || 0))),
+      : 'weekly') as PayPeriodType,
+    payPeriodCloseDay:
+      raw.payPeriodCloseDay === undefined
+        ? 7
+        : Math.min(31, Math.max(0, Math.round(Number(raw.payPeriodCloseDay) || 0))),
     paydayDay: Math.min(31, Math.max(1, Math.round(Number(raw.paydayDay) || 1))),
     payslipChecks: sanitizePayslipChecks(raw.payslipChecks),
     createdAt: raw.createdAt,
@@ -355,7 +358,7 @@ export async function updateUserPreferences(
   if (updates.payPeriodType !== undefined) {
     payload.payPeriodType = ['weekly', 'biweekly', 'monthly'].includes(updates.payPeriodType)
       ? updates.payPeriodType
-      : 'monthly';
+      : 'weekly';
   }
   if (updates.payPeriodCloseDay !== undefined) {
     payload.payPeriodCloseDay = Math.min(31, Math.max(0, Math.round(Number(updates.payPeriodCloseDay) || 0)));

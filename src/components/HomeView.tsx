@@ -116,8 +116,8 @@ export function HomeView({
     () =>
       getCurrentPayPeriod(
         {
-          type: profile.payPeriodType ?? 'monthly',
-          closeDay: profile.payPeriodCloseDay ?? 0,
+          type: profile.payPeriodType ?? 'weekly',
+          closeDay: profile.payPeriodCloseDay ?? 7,
           paydayDay: profile.paydayDay ?? 1,
         },
         todayIso

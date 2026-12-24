@@ -83,7 +83,7 @@ export interface UserProfile {
   activeBreakStartMillis: number;
   /** Optional Phase 1 preferences; absent on older profiles (defaults apply). */
   weeklyHoursLimit?: number; // hours/week; 0 disables the meter; default 20
-  payPeriodType?: PayPeriodType; // default 'monthly'
+  payPeriodType?: PayPeriodType; // default 'weekly' (Mon-Sun, paid Monday)
   payPeriodCloseDay?: number; // monthly: 1-31 or 0 = last day; weekly/biweekly: weekday 1=Mon..7=Sun
   paydayDay?: number; // monthly: 1-31; weekly/biweekly: weekday 1=Mon..7=Sun
   payslipChecks?: Record<string, number>; // period key -> amount received

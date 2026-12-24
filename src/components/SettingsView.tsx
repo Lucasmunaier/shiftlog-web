@@ -45,8 +45,8 @@ export function SettingsView({
   const [theme, setTheme] = useState<ThemeMode>(profile.theme || 'light');
   const [weeklyLimitEnabled, setWeeklyLimitEnabled] = useState((profile.weeklyHoursLimit ?? 20) > 0);
   const [weeklyLimit, setWeeklyLimit] = useState(String(profile.weeklyHoursLimit ?? 20));
-  const [payPeriodType, setPayPeriodType] = useState<PayPeriodType>(profile.payPeriodType ?? 'monthly');
-  const [payCloseDay, setPayCloseDay] = useState(String(profile.payPeriodCloseDay ?? 0));
+  const [payPeriodType, setPayPeriodType] = useState<PayPeriodType>(profile.payPeriodType ?? 'weekly');
+  const [payCloseDay, setPayCloseDay] = useState(String(profile.payPeriodCloseDay ?? 7));
   const [paydayDay, setPaydayDay] = useState(String(profile.paydayDay ?? 1));
   const [isSavingWork, setIsSavingWork] = useState(false);
   const [savedWorkNotice, setSavedWorkNotice] = useState(false);
@@ -63,8 +63,8 @@ export function SettingsView({
     setTheme(profile.theme || 'light');
     setWeeklyLimitEnabled((profile.weeklyHoursLimit ?? 20) > 0);
     setWeeklyLimit(String(profile.weeklyHoursLimit ?? 20));
-    setPayPeriodType(profile.payPeriodType ?? 'monthly');
-    setPayCloseDay(String(profile.payPeriodCloseDay ?? 0));
+    setPayPeriodType(profile.payPeriodType ?? 'weekly');
+    setPayCloseDay(String(profile.payPeriodCloseDay ?? 7));
     setPaydayDay(String(profile.paydayDay ?? 1));
   }, [
     profile.workerName,
@@ -360,7 +360,7 @@ export function SettingsView({
                   setPaydayDay('1');
                 } else {
                   setPayCloseDay('7');
-                  setPaydayDay('5');
+                  setPaydayDay('1');
                 }
               }}
               className="w-full min-h-[44px] px-3.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
