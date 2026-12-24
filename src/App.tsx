@@ -29,6 +29,7 @@ import {
 } from './lib/shiftService';
 import { getFirstName, getTodayIso } from './lib/dateUtils';
 import { getTranslations } from './lib/i18n';
+import { settingsFromProfile } from './lib/irishDeductions';
 import {
   AppTab,
   CurrencyCode,
@@ -605,12 +606,13 @@ function ShiftLogApp() {
                   onPrevMonth={handlePrevMonth}
                   onNextMonth={handleNextMonth}
                   payslipChecks={profile.payslipChecks}
-                  onSavePayslipCheck={async (periodKey, amount) => {
+                  deductionSettings={settingsFromProfile(profile)}
+                  onSavePayslipCheck={async (periodKey, detail) => {
                     const next = { ...(profile.payslipChecks ?? {}) };
-                    if (amount === null) {
+                    if (detail === null) {
                       delete next[periodKey];
                     } else {
-                      next[periodKey] = amount;
+                      next[periodKey] = detail;
                     }
                     await updateUserPreferences(uid!, { payslipChecks: next });
                   }}

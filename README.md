@@ -7,7 +7,8 @@ feito para quem trabalha por hora e recebe a escala em papel/foto.
 
 - **Início** — próximo turno (ou timer ao vivo), medidor de horas da semana
   (limite configurável, padrão 20h), período de pagamento atual com previsão
-  de ganhos e contagem até o payday, resumo do mês.
+  de ganhos brutos, descontos estimados e líquido, contagem até o payday,
+  resumo do mês.
 - **Calendário** — grade mensal seg–dom (lista/tabela opcionais), adicionar e
   editar turnos, importar escala por foto (OCR) filtrando só a sua linha, e
   **exportar para a agenda (.ics)** — só turnos futuros ou todos, com fuso
@@ -16,13 +17,17 @@ feito para quem trabalha por hora e recebe a escala em papel/foto.
   servidor, sobrevive a fechar o app.
 - **Relatórios** — KPIs, gráfico de ganhos por dia, agrupamento por semana
   real (seg–dom), trabalho ou dia; exportação PDF/CSV; **conferência de
-  payslip** (valor recebido vs. calculado, salvo por período).
+  payslip detalhada** (bruto, PAYE, USC, PRSI e líquido do payslip real vs.
+  estimado, linha a linha, salvo por período).
 - **Trabalhos** — múltiplos empregos com valor/hora, taxa de domingo, pausa
   padrão (descontada ou não) e cor.
 - **Definições** — perfil, tema claro/escuro, idioma (pt/en/es), moeda,
   limite semanal de horas e configuração do período de pagamento
   (semanal/quinzenal/mensal, dia de fechamento e dia do pagamento;
-  padrão Irlanda: semanal segunda a domingo, pago na segunda-feira).
+  padrão Irlanda: semanal segunda a domingo, pago na segunda-feira) e
+  **estimativa de descontos irlandeses** (PAYE, USC, PRSI Class A, emergency
+  tax e outros descontos configuráveis — estimativa, não aconselhamento
+  fiscal; confira seu payslip/Revenue).
 
 Cada turno também pode ser adicionado ao Google Agenda pelo modal de edição.
 

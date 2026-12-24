@@ -43,7 +43,8 @@ service cloud.firestore {
           'uid', 'email', 'displayName', 'photoURL', 'workerName', 'currency',
           'onboardingCompleted', 'theme', 'language', 'activeClockJobId', 'activeClockStartMillis',
           'activeClockBreakMinutes', 'activeBreakStartMillis', 'weeklyHoursLimit', 'payPeriodType',
-          'payPeriodCloseDay', 'paydayDay', 'payslipChecks', 'createdAt', 'updatedAt'
+          'payPeriodCloseDay', 'paydayDay', 'payslipChecks', 'taxStatus', 'annualTaxCredits',
+          'emergencyTax', 'otherDeductionsPercent', 'otherDeductionsFixed', 'createdAt', 'updatedAt'
         ])
         && data.uid is string
         && data.uid == userId
@@ -66,6 +67,11 @@ service cloud.firestore {
         && (!('payPeriodCloseDay' in data) || (isNumber(data.payPeriodCloseDay) && data.payPeriodCloseDay >= 0 && data.payPeriodCloseDay <= 31))
         && (!('paydayDay' in data) || (isNumber(data.paydayDay) && data.paydayDay >= 1 && data.paydayDay <= 31))
         && (!('payslipChecks' in data) || (data.payslipChecks is map && data.payslipChecks.size() <= 60))
+        && (!('taxStatus' in data) || (data.taxStatus is string && data.taxStatus in ['single', 'married_one_income']))
+        && (!('annualTaxCredits' in data) || (isNumber(data.annualTaxCredits) && data.annualTaxCredits >= 0 && data.annualTaxCredits <= 100000))
+        && (!('emergencyTax' in data) || data.emergencyTax is bool)
+        && (!('otherDeductionsPercent' in data) || (isNumber(data.otherDeductionsPercent) && data.otherDeductionsPercent >= 0 && data.otherDeductionsPercent <= 100))
+        && (!('otherDeductionsFixed' in data) || (isNumber(data.otherDeductionsFixed) && data.otherDeductionsFixed >= 0 && data.otherDeductionsFixed <= 100000))
         && data.onboardingCompleted is bool
         && data.theme is string
         && data.theme in ['dark', 'light']
@@ -93,7 +99,8 @@ service cloud.firestore {
           'uid', 'email', 'displayName', 'photoURL', 'workerName', 'currency',
           'onboardingCompleted', 'theme', 'language', 'activeClockJobId', 'activeClockStartMillis',
           'activeClockBreakMinutes', 'activeBreakStartMillis', 'weeklyHoursLimit', 'payPeriodType',
-          'payPeriodCloseDay', 'paydayDay', 'payslipChecks', 'createdAt', 'updatedAt'
+          'payPeriodCloseDay', 'paydayDay', 'payslipChecks', 'taxStatus', 'annualTaxCredits',
+          'emergencyTax', 'otherDeductionsPercent', 'otherDeductionsFixed', 'createdAt', 'updatedAt'
         ]);
     }
 
@@ -263,7 +270,8 @@ service cloud.firestore {
           // Action 1: Onboarding / Settings update
           incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'photoURL', 'workerName', 'currency', 'language', 'onboardingCompleted', 'theme',
-            'weeklyHoursLimit', 'payPeriodType', 'payPeriodCloseDay', 'paydayDay', 'payslipChecks', 'updatedAt'
+            'weeklyHoursLimit', 'payPeriodType', 'payPeriodCloseDay', 'paydayDay', 'payslipChecks', 'taxStatus', 'annualTaxCredits',
+            'emergencyTax', 'otherDeductionsPercent', 'otherDeductionsFixed', 'updatedAt'
           ])
           ||
           // Action 2: Live Clock In / Break / Clock Out state update

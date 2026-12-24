@@ -28,6 +28,7 @@ import {
   MONTH_NAMES_LOWER_PT,
 } from '../lib/dateUtils';
 import { getTranslations } from '../lib/i18n';
+import { estimateIrishDeductions, settingsFromProfile } from '../lib/irishDeductions';
 
 interface HomeViewProps {
   profile: UserProfile;
@@ -133,6 +134,17 @@ export function HomeView({
       totalPay: inPeriod.reduce((acc, sh) => acc + sh.totalPay, 0),
     };
   }, [shifts, payPeriod]);
+
+  const payPeriodDeductions = useMemo(
+    () =>
+      estimateIrishDeductions(
+        payPeriodStats.totalPay,
+        profile.payPeriodType ?? 'weekly',
+        settingsFromProfile(profile),
+        { periodEndIso: payPeriod.endIso }
+      ),
+    [payPeriodStats.totalPay, profile, payPeriod.endIso]
+  );
 
   const nextShift = useMemo(() => {
     const upcoming = shifts
@@ -327,11 +339,25 @@ export function HomeView({
             </p>
           </div>
           <p className="text-2xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-            {formatMoney(payPeriodStats.totalPay, currency)}
+            {formatMoney(payPeriodDeductions.net, currency)}
             <span className="ml-2 text-sm font-medium text-slate-500 dark:text-slate-400 font-sans">
-              {t.home.payPeriodForecast}
+              {t.home.netForecast}
             </span>
           </p>
+          <div className="space-y-1 text-xs text-slate-500 dark:text-slate-400">
+            <p className="flex items-baseline justify-between gap-3">
+              <span>{t.home.grossForecast}</span>
+              <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                {formatMoney(payPeriodDeductions.gross, currency)}
+              </span>
+            </p>
+            <p className="flex items-baseline justify-between gap-3">
+              <span>{t.home.deductionsEstimate}</span>
+              <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                −{formatMoney(payPeriodDeductions.totalDeductions, currency)}
+              </span>
+            </p>
+          </div>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {payPeriod.daysToPayday === 0
               ? t.home.paydayToday.replace('{date}', formatDateBR(payPeriod.paydayIso))

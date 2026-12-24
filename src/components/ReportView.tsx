@@ -6,7 +6,7 @@ import {
   FileSpreadsheet,
   FileText,
 } from 'lucide-react';
-import { CurrencyCode, LanguageCode, Shift } from '../types/shiftlog';
+import { CurrencyCode, LanguageCode, PayslipCheckDetail, Shift } from '../types/shiftlog';
 import {
   MONTH_NAMES_LOWER_EN,
   MONTH_NAMES_LOWER_ES,
@@ -21,6 +21,11 @@ import {
 } from '../lib/dateUtils';
 import { exportShiftsToCSV, exportShiftsToPDF } from '../lib/exportReports';
 import { getTranslations } from '../lib/i18n';
+import {
+  DEFAULT_DEDUCTION_SETTINGS,
+  estimateIrishDeductions,
+  IrishDeductionSettings,
+} from '../lib/irishDeductions';
 
 interface ReportViewProps {
   year: number;
@@ -31,8 +36,12 @@ interface ReportViewProps {
   lang?: LanguageCode;
   onPrevMonth: () => void;
   onNextMonth: () => void;
-  payslipChecks?: Record<string, number>;
-  onSavePayslipCheck?: (periodKey: string, amount: number | null) => Promise<void>;
+  payslipChecks?: Record<string, number | PayslipCheckDetail>;
+  deductionSettings?: IrishDeductionSettings;
+  onSavePayslipCheck?: (
+    periodKey: string,
+    detail: PayslipCheckDetail | null
+  ) => Promise<void>;
 }
 
 type PeriodMode = 'month' | 'custom';
@@ -48,6 +57,7 @@ export function ReportView({
   onPrevMonth,
   onNextMonth,
   payslipChecks,
+  deductionSettings = DEFAULT_DEDUCTION_SETTINGS,
   onSavePayslipCheck,
 }: ReportViewProps) {
   const t = getTranslations(lang);
@@ -196,31 +206,90 @@ export function ReportView({
 
   const payslipPeriodKey =
     periodMode === 'month' ? monthKey : `${customStart}_${customEnd}`;
-  const savedPayslipAmount = payslipChecks?.[payslipPeriodKey];
-  const [payslipInput, setPayslipInput] = useState('');
+  const savedPayslip = payslipChecks?.[payslipPeriodKey];
+  const savedDetail: PayslipCheckDetail =
+    typeof savedPayslip === 'number'
+      ? { net: savedPayslip }
+      : savedPayslip ?? {};
+  type PayslipField = 'gross' | 'paye' | 'usc' | 'prsi' | 'net';
+  const [payslipInputs, setPayslipInputs] = useState<Record<PayslipField, string>>({
+    gross: '',
+    paye: '',
+    usc: '',
+    prsi: '',
+    net: '',
+  });
   const [payslipSaving, setPayslipSaving] = useState(false);
   const [payslipSavedNotice, setPayslipSavedNotice] = useState(false);
 
   useEffect(() => {
-    setPayslipInput(
-      savedPayslipAmount !== undefined ? String(savedPayslipAmount).replace('.', ',') : ''
-    );
+    const fmt = (v?: number) => (v !== undefined ? String(v).replace('.', ',') : '');
+    setPayslipInputs({
+      gross: fmt(savedDetail.gross),
+      paye: fmt(savedDetail.paye),
+      usc: fmt(savedDetail.usc),
+      prsi: fmt(savedDetail.prsi),
+      net: fmt(savedDetail.net),
+    });
     setPayslipSavedNotice(false);
-  }, [payslipPeriodKey, savedPayslipAmount]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payslipPeriodKey, JSON.stringify(savedDetail)]);
 
-  const payslipReceived = useMemo(() => {
-    const num = Number(payslipInput.replace(/\s/g, '').replace(',', '.'));
-    return payslipInput.trim() !== '' && Number.isFinite(num) && num >= 0 ? num : null;
-  }, [payslipInput]);
-  const payslipDiff = payslipReceived !== null ? payslipReceived - kpis.totalPay : null;
-  const payslipDiffPct =
-    payslipDiff !== null && kpis.totalPay > 0 ? (payslipDiff / kpis.totalPay) * 100 : null;
+  const parseAmount = (raw: string): number | null => {
+    const num = Number(raw.replace(/\s/g, '').replace(',', '.'));
+    return raw.trim() !== '' && Number.isFinite(num) && num >= 0 ? num : null;
+  };
+  const payslipActual: PayslipCheckDetail = {};
+  (Object.keys(payslipInputs) as PayslipField[]).forEach((field) => {
+    const value = parseAmount(payslipInputs[field]);
+    if (value !== null) payslipActual[field] = value;
+  });
+  const hasPayslipInput = Object.keys(payslipActual).length > 0;
+
+  const periodDays =
+    periodMode === 'month'
+      ? new Date(year, monthIndex + 1, 0).getDate()
+      : Math.max(
+          1,
+          Math.round(
+            (new Date(`${customEnd}T12:00:00`).getTime() -
+              new Date(`${customStart}T12:00:00`).getTime()) /
+              86400000
+          ) + 1
+        );
+  const periodEndIso =
+    periodMode === 'month'
+      ? `${monthKey}-${String(periodDays).padStart(2, '0')}`
+      : customEnd;
+  const deductionEstimate = useMemo(
+    () =>
+      estimateIrishDeductions(
+        kpis.totalPay,
+        periodMode === 'month' ? 'monthly' : 'custom',
+        deductionSettings,
+        { periodEndIso, periodDays }
+      ),
+    [kpis.totalPay, periodMode, deductionSettings, periodEndIso, periodDays]
+  );
+
+  const actualTotalDeductions =
+    payslipActual.paye !== undefined &&
+    payslipActual.usc !== undefined &&
+    payslipActual.prsi !== undefined
+      ? payslipActual.paye + payslipActual.usc + payslipActual.prsi
+      : undefined;
 
   const handleSavePayslip = async () => {
-    if (!onSavePayslipCheck || payslipReceived === null) return;
+    if (!onSavePayslipCheck || !hasPayslipInput) return;
     setPayslipSaving(true);
     try {
-      await onSavePayslipCheck(payslipPeriodKey, Math.round(payslipReceived * 100) / 100);
+      const detail: PayslipCheckDetail = {};
+      (Object.entries(payslipActual) as Array<[PayslipField, number]>).forEach(
+        ([field, value]) => {
+          detail[field] = Math.round(value * 100) / 100;
+        }
+      );
+      await onSavePayslipCheck(payslipPeriodKey, detail);
       setPayslipSavedNotice(true);
       window.setTimeout(() => setPayslipSavedNotice(false), 2400);
     } finally {
@@ -519,68 +588,197 @@ export function ReportView({
             </div>
           </section>
 
-          {/* Payslip check */}
+          {/* Payslip check (detailed) */}
           <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               {t.report.payslipTitle}
             </h2>
-            <div className="flex flex-col sm:flex-row sm:items-end gap-3">
-              <div className="flex-1">
-                <label
-                  htmlFor="report-payslip-received"
-                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-                >
-                  {t.report.payslipReceivedLabel}
-                </label>
-                <input
-                  id="report-payslip-received"
-                  type="text"
-                  inputMode="decimal"
-                  placeholder="0,00"
-                  value={payslipInput}
-                  onChange={(e) => setPayslipInput(e.target.value)}
-                  className="w-full min-h-[44px] px-3.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
-                />
-              </div>
-              <button
-                type="button"
-                disabled={payslipReceived === null || payslipSaving || !onSavePayslipCheck}
-                onClick={handleSavePayslip}
-                className="min-h-[44px] px-5 rounded-xl bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-sm font-semibold disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {payslipSaving ? t.common.saving : t.report.payslipSave}
-              </button>
-            </div>
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-sm">
-              <p className="text-slate-500 dark:text-slate-400">
-                {t.report.payslipCalculated}:{' '}
-                <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                  {formatMoney(kpis.totalPay, currency)}
-                </span>
-              </p>
-              {payslipDiff !== null &&
-                (Math.abs(payslipDiff) < 0.005 ? (
-                  <p className="inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
-                    <Check className="w-4 h-4" />
-                    {t.report.payslipMatch}
-                  </p>
-                ) : (
-                  <p
-                    className={`font-medium ${
-                      payslipDiff < 0
-                        ? 'text-red-600 dark:text-red-400'
-                        : 'text-emerald-700 dark:text-emerald-400'
-                    }`}
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              {(
+                [
+                  { field: 'gross', label: t.report.payslipGrossLabel },
+                  { field: 'paye', label: t.report.payslipPayeLabel },
+                  { field: 'usc', label: t.report.payslipUscLabel },
+                  { field: 'prsi', label: t.report.payslipPrsiLabel },
+                  { field: 'net', label: t.report.payslipNetLabel },
+                ] as const
+              ).map(({ field, label }) => (
+                <div key={field}>
+                  <label
+                    htmlFor={`report-payslip-${field}`}
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
                   >
-                    {t.report.payslipDifference}:{' '}
-                    <span className="font-mono tabular-nums font-semibold">
-                      {payslipDiff > 0 ? '+' : '−'}
-                      {formatMoney(Math.abs(payslipDiff), currency)}
-                      {payslipDiffPct !== null &&
-                        ` (${payslipDiffPct > 0 ? '+' : ''}${payslipDiffPct.toFixed(1).replace('.', ',')}%)`}
-                    </span>
-                  </p>
-                ))}
+                    {label}
+                  </label>
+                  <input
+                    id={`report-payslip-${field}`}
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="0,00"
+                    value={payslipInputs[field]}
+                    onChange={(e) =>
+                      setPayslipInputs((prev) => ({ ...prev, [field]: e.target.value }))
+                    }
+                    className="w-full min-h-[44px] px-3.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
+                  />
+                </div>
+              ))}
+              <div className="flex items-end">
+                <button
+                  type="button"
+                  disabled={!hasPayslipInput || payslipSaving || !onSavePayslipCheck}
+                  onClick={handleSavePayslip}
+                  className="w-full min-h-[44px] px-5 rounded-xl bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-sm font-semibold disabled:opacity-40 whitespace-nowrap cursor-pointer"
+                >
+                  {payslipSaving ? t.common.saving : t.report.payslipSave}
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-slate-500 dark:text-slate-400">
+                    <th className="py-1.5 pr-3 font-medium"></th>
+                    <th className="py-1.5 px-3 font-medium text-right">
+                      {t.report.payslipEstimated}
+                    </th>
+                    <th className="py-1.5 px-3 font-medium text-right">
+                      {t.report.payslipActual}
+                    </th>
+                    <th className="py-1.5 pl-3 font-medium text-right">
+                      {t.report.payslipDifference}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {(
+                    [
+                      {
+                        label: t.report.payslipRowGross,
+                        estimated: deductionEstimate.gross,
+                        actual: payslipActual.gross,
+                        higherIsWorse: false,
+                        bold: false,
+                      },
+                      {
+                        label: 'PAYE',
+                        estimated: deductionEstimate.paye,
+                        actual: payslipActual.paye,
+                        higherIsWorse: true,
+                        bold: false,
+                      },
+                      {
+                        label: 'USC',
+                        estimated: deductionEstimate.usc,
+                        actual: payslipActual.usc,
+                        higherIsWorse: true,
+                        bold: false,
+                      },
+                      {
+                        label: 'PRSI',
+                        estimated: deductionEstimate.prsi,
+                        actual: payslipActual.prsi,
+                        higherIsWorse: true,
+                        bold: false,
+                      },
+                      ...(deductionEstimate.other > 0
+                        ? [
+                            {
+                              label: t.home.deductionsEstimate,
+                              estimated: deductionEstimate.other,
+                              actual: undefined,
+                              higherIsWorse: true,
+                              bold: false,
+                            },
+                          ]
+                        : []),
+                      {
+                        label: t.report.payslipRowTotalDeductions,
+                        estimated: deductionEstimate.totalDeductions,
+                        actual: actualTotalDeductions,
+                        higherIsWorse: true,
+                        bold: false,
+                      },
+                      {
+                        label: t.report.payslipRowNet,
+                        estimated: deductionEstimate.net,
+                        actual: payslipActual.net,
+                        higherIsWorse: false,
+                        bold: true,
+                      },
+                    ] as Array<{
+                      label: string;
+                      estimated: number;
+                      actual?: number;
+                      higherIsWorse: boolean;
+                      bold: boolean;
+                    }>
+                  ).map((row) => {
+                    const diff =
+                      row.actual !== undefined ? row.actual - row.estimated : null;
+                    const diffPct =
+                      diff !== null && row.estimated > 0
+                        ? (diff / row.estimated) * 100
+                        : null;
+                    const isBad =
+                      diff !== null &&
+                      Math.abs(diff) >= 0.005 &&
+                      (row.higherIsWorse ? diff > 0 : diff < 0);
+                    const isGood =
+                      diff !== null &&
+                      Math.abs(diff) >= 0.005 &&
+                      !isBad;
+                    return (
+                      <tr key={row.label}>
+                        <td
+                          className={`py-2 pr-3 ${
+                            row.bold
+                              ? 'font-semibold text-slate-900 dark:text-slate-100'
+                              : 'text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {row.label}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                          {formatMoney(row.estimated, currency)}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                          {row.actual !== undefined
+                            ? formatMoney(row.actual, currency)
+                            : '—'}
+                        </td>
+                        <td
+                          className={`py-2 pl-3 text-right font-mono tabular-nums font-medium ${
+                            isBad
+                              ? 'text-red-600 dark:text-red-400'
+                              : isGood
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {diff === null
+                            ? '—'
+                            : Math.abs(diff) < 0.005
+                              ? formatMoney(0, currency)
+                              : `${diff > 0 ? '+' : '−'}${formatMoney(Math.abs(diff), currency)}${
+                                  row.bold && diffPct !== null
+                                    ? ` (${diffPct > 0 ? '+' : ''}${diffPct.toFixed(1).replace('.', ',')}%)`
+                                    : ''
+                                }`}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {t.report.payslipDisclaimer}
+              </p>
               {payslipSavedNotice && (
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                   <Check className="w-4 h-4" />

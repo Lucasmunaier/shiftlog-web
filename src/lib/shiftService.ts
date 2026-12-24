@@ -23,6 +23,8 @@ import {
   JobInput,
   LanguageCode,
   PayPeriodType,
+  PayslipCheckDetail,
+  TaxStatus,
   SCHEMA_LIMITS,
   Shift,
   ShiftInput,
@@ -49,6 +51,11 @@ const USER_PROFILE_KEYS = [
   'payPeriodCloseDay',
   'paydayDay',
   'payslipChecks',
+  'taxStatus',
+  'annualTaxCredits',
+  'emergencyTax',
+  'otherDeductionsPercent',
+  'otherDeductionsFixed',
   'createdAt',
   'updatedAt',
 ] as const;
@@ -78,14 +85,31 @@ const SHIFT_KEYS = [
   'updatedAt',
 ] as const;
 
-function sanitizePayslipChecks(value: unknown): Record<string, number> {
+function sanitizeMoneyAmount(value: unknown): number | undefined {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) return undefined;
+  return Math.min(1000000, Math.round(num * 100) / 100);
+}
+
+function sanitizePayslipChecks(
+  value: unknown
+): Record<string, number | PayslipCheckDetail> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-  const out: Record<string, number> = {};
-  for (const [key, amount] of Object.entries(value as Record<string, unknown>)) {
+  const out: Record<string, number | PayslipCheckDetail> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
     if (!/^[0-9_-]{4,25}$/.test(key)) continue;
-    const num = Number(amount);
-    if (!Number.isFinite(num) || num < 0) continue;
-    out[key] = Math.min(1000000, Math.round(num * 100) / 100);
+    if (typeof entry === 'number') {
+      const amount = sanitizeMoneyAmount(entry);
+      if (amount !== undefined) out[key] = amount;
+    } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      const raw = entry as Record<string, unknown>;
+      const detail: PayslipCheckDetail = {};
+      for (const field of ['gross', 'paye', 'usc', 'prsi', 'net'] as const) {
+        const amount = sanitizeMoneyAmount(raw[field]);
+        if (amount !== undefined) detail[field] = amount;
+      }
+      if (Object.keys(detail).length > 0) out[key] = detail;
+    }
     if (Object.keys(out).length >= 60) break;
   }
   return out;
@@ -137,6 +161,22 @@ function normalizeUserProfile(uid: string, raw: Record<string, unknown>, fallbac
         : Math.min(31, Math.max(0, Math.round(Number(raw.payPeriodCloseDay) || 0))),
     paydayDay: Math.min(31, Math.max(1, Math.round(Number(raw.paydayDay) || 1))),
     payslipChecks: sanitizePayslipChecks(raw.payslipChecks),
+    taxStatus: (raw.taxStatus === 'married_one_income'
+      ? 'married_one_income'
+      : 'single') as TaxStatus,
+    annualTaxCredits:
+      raw.annualTaxCredits === undefined
+        ? 4000
+        : Math.min(100000, Math.max(0, Number(raw.annualTaxCredits) || 0)),
+    emergencyTax: Boolean(raw.emergencyTax),
+    otherDeductionsPercent: Math.min(
+      100,
+      Math.max(0, Number(raw.otherDeductionsPercent) || 0)
+    ),
+    otherDeductionsFixed: Math.min(
+      100000,
+      Math.max(0, Number(raw.otherDeductionsFixed) || 0)
+    ),
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
   };
@@ -250,6 +290,11 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
         if (!('payPeriodCloseDay' in raw)) delete migratedPayload.payPeriodCloseDay;
         if (!('paydayDay' in raw)) delete migratedPayload.paydayDay;
         if (!('payslipChecks' in raw)) delete migratedPayload.payslipChecks;
+        if (!('taxStatus' in raw)) delete migratedPayload.taxStatus;
+        if (!('annualTaxCredits' in raw)) delete migratedPayload.annualTaxCredits;
+        if (!('emergencyTax' in raw)) delete migratedPayload.emergencyTax;
+        if (!('otherDeductionsPercent' in raw)) delete migratedPayload.otherDeductionsPercent;
+        if (!('otherDeductionsFixed' in raw)) delete migratedPayload.otherDeductionsFixed;
         await setDoc(ref, migratedPayload);
         return migratedPayload;
       }
@@ -325,6 +370,11 @@ export async function updateUserPreferences(
       | 'payPeriodCloseDay'
       | 'paydayDay'
       | 'payslipChecks'
+      | 'taxStatus'
+      | 'annualTaxCredits'
+      | 'emergencyTax'
+      | 'otherDeductionsPercent'
+      | 'otherDeductionsFixed'
     >
   >
 ): Promise<void> {
@@ -368,6 +418,31 @@ export async function updateUserPreferences(
   }
   if (updates.payslipChecks !== undefined) {
     payload.payslipChecks = sanitizePayslipChecks(updates.payslipChecks);
+  }
+  if (updates.taxStatus !== undefined) {
+    payload.taxStatus =
+      updates.taxStatus === 'married_one_income' ? 'married_one_income' : 'single';
+  }
+  if (updates.annualTaxCredits !== undefined) {
+    payload.annualTaxCredits = Math.min(
+      100000,
+      Math.max(0, Number(updates.annualTaxCredits) || 0)
+    );
+  }
+  if (updates.emergencyTax !== undefined) {
+    payload.emergencyTax = Boolean(updates.emergencyTax);
+  }
+  if (updates.otherDeductionsPercent !== undefined) {
+    payload.otherDeductionsPercent = Math.min(
+      100,
+      Math.max(0, Number(updates.otherDeductionsPercent) || 0)
+    );
+  }
+  if (updates.otherDeductionsFixed !== undefined) {
+    payload.otherDeductionsFixed = Math.min(
+      100000,
+      Math.max(0, Number(updates.otherDeductionsFixed) || 0)
+    );
   }
   try {
     await updateDoc(doc(db, 'users', uid), payload);

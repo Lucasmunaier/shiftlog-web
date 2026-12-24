@@ -3,6 +3,16 @@ export type ThemeMode = 'dark' | 'light';
 export type ShiftSource = 'manual' | 'clock' | 'ocr';
 export type AppTab = 'home' | 'calendar' | 'clock' | 'report' | 'jobs' | 'settings';
 export type PayPeriodType = 'weekly' | 'biweekly' | 'monthly';
+export type TaxStatus = 'single' | 'married_one_income';
+
+/** Valores digitados do payslip real para conferência detalhada. */
+export interface PayslipCheckDetail {
+  gross?: number;
+  paye?: number;
+  usc?: number;
+  prsi?: number;
+  net?: number;
+}
 
 export interface CurrencyConfig {
   code: CurrencyCode;
@@ -86,7 +96,14 @@ export interface UserProfile {
   payPeriodType?: PayPeriodType; // default 'weekly' (Mon-Sun, paid Monday)
   payPeriodCloseDay?: number; // monthly: 1-31 or 0 = last day; weekly/biweekly: weekday 1=Mon..7=Sun
   paydayDay?: number; // monthly: 1-31; weekly/biweekly: weekday 1=Mon..7=Sun
-  payslipChecks?: Record<string, number>; // period key -> amount received
+  // period key -> amount received (legacy) or detailed payslip values
+  payslipChecks?: Record<string, number | PayslipCheckDetail>;
+  /** Optional Irish deduction estimate preferences; defaults apply when absent. */
+  taxStatus?: TaxStatus; // default 'single'
+  annualTaxCredits?: number; // default 4000 (personal + PAYE credits)
+  emergencyTax?: boolean; // default false; estimate without tax credits
+  otherDeductionsPercent?: number; // % of gross per period; default 0
+  otherDeductionsFixed?: number; // fixed amount per period; default 0
   createdAt?: unknown;
   updatedAt?: unknown;
 }

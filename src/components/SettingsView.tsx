@@ -5,6 +5,7 @@ import {
   CurrencyCode,
   LanguageCode,
   PayPeriodType,
+  TaxStatus,
   SUPPORTED_LANGUAGES,
   ThemeMode,
   UserProfile,
@@ -27,6 +28,11 @@ interface SettingsViewProps {
       | 'payPeriodType'
       | 'payPeriodCloseDay'
       | 'paydayDay'
+      | 'taxStatus'
+      | 'annualTaxCredits'
+      | 'emergencyTax'
+      | 'otherDeductionsPercent'
+      | 'otherDeductionsFixed'
     >
     >
   ) => Promise<void>;
@@ -48,6 +54,17 @@ export function SettingsView({
   const [payPeriodType, setPayPeriodType] = useState<PayPeriodType>(profile.payPeriodType ?? 'weekly');
   const [payCloseDay, setPayCloseDay] = useState(String(profile.payPeriodCloseDay ?? 7));
   const [paydayDay, setPaydayDay] = useState(String(profile.paydayDay ?? 1));
+  const [taxStatus, setTaxStatus] = useState<TaxStatus>(profile.taxStatus ?? 'single');
+  const [annualTaxCredits, setAnnualTaxCredits] = useState(
+    String(profile.annualTaxCredits ?? 4000)
+  );
+  const [emergencyTax, setEmergencyTax] = useState(Boolean(profile.emergencyTax));
+  const [otherDeductionsPercent, setOtherDeductionsPercent] = useState(
+    String(profile.otherDeductionsPercent ?? 0)
+  );
+  const [otherDeductionsFixed, setOtherDeductionsFixed] = useState(
+    String(profile.otherDeductionsFixed ?? 0)
+  );
   const [isSavingWork, setIsSavingWork] = useState(false);
   const [savedWorkNotice, setSavedWorkNotice] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -66,6 +83,11 @@ export function SettingsView({
     setPayPeriodType(profile.payPeriodType ?? 'weekly');
     setPayCloseDay(String(profile.payPeriodCloseDay ?? 7));
     setPaydayDay(String(profile.paydayDay ?? 1));
+    setTaxStatus(profile.taxStatus ?? 'single');
+    setAnnualTaxCredits(String(profile.annualTaxCredits ?? 4000));
+    setEmergencyTax(Boolean(profile.emergencyTax));
+    setOtherDeductionsPercent(String(profile.otherDeductionsPercent ?? 0));
+    setOtherDeductionsFixed(String(profile.otherDeductionsFixed ?? 0));
   }, [
     profile.workerName,
     profile.displayName,
@@ -76,6 +98,11 @@ export function SettingsView({
     profile.payPeriodType,
     profile.payPeriodCloseDay,
     profile.paydayDay,
+    profile.taxStatus,
+    profile.annualTaxCredits,
+    profile.emergencyTax,
+    profile.otherDeductionsPercent,
+    profile.otherDeductionsFixed,
   ]);
 
   const handleSaveProfile = async (e: FormEvent) => {
@@ -106,6 +133,20 @@ export function SettingsView({
         payPeriodType,
         payPeriodCloseDay: Math.min(31, Math.max(0, Math.round(Number(payCloseDay) || 0))),
         paydayDay: Math.min(31, Math.max(1, Math.round(Number(paydayDay) || 1))),
+        taxStatus,
+        annualTaxCredits: Math.min(
+          100000,
+          Math.max(0, Number(annualTaxCredits.replace(',', '.')) || 0)
+        ),
+        emergencyTax,
+        otherDeductionsPercent: Math.min(
+          100,
+          Math.max(0, Number(otherDeductionsPercent.replace(',', '.')) || 0)
+        ),
+        otherDeductionsFixed: Math.min(
+          100000,
+          Math.max(0, Number(otherDeductionsFixed.replace(',', '.')) || 0)
+        ),
       });
       setSavedWorkNotice(true);
       window.setTimeout(() => setSavedWorkNotice(false), 2400);
@@ -443,6 +484,105 @@ export function SettingsView({
               </select>
             )}
           </div>
+        </div>
+
+
+        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-4">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            {t.settings.sectionDeductions}
+          </h3>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="settings-tax-status"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+              >
+                {t.settings.taxStatusLabel}
+              </label>
+              <select
+                id="settings-tax-status"
+                value={taxStatus}
+                onChange={(e) => setTaxStatus(e.target.value as TaxStatus)}
+                className="w-full min-h-[44px] px-3.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
+              >
+                <option value="single">{t.settings.taxStatusSingle}</option>
+                <option value="married_one_income">{t.settings.taxStatusMarried}</option>
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="settings-tax-credits"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+              >
+                {t.settings.taxCreditsLabel}
+              </label>
+              <input
+                id="settings-tax-credits"
+                type="text"
+                inputMode="decimal"
+                value={annualTaxCredits}
+                onChange={(e) => setAnnualTaxCredits(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 text-sm font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
+              />
+            </div>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">{t.settings.taxCreditsHelp}</p>
+
+          <label className="flex items-center justify-between gap-3 min-h-[44px] cursor-pointer">
+            <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
+              {t.settings.emergencyTaxLabel}
+            </span>
+            <input
+              type="checkbox"
+              checked={emergencyTax}
+              onChange={(e) => setEmergencyTax(e.target.checked)}
+              className="w-5 h-5 accent-sky-700"
+            />
+          </label>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {t.settings.emergencyTaxHelp}
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="settings-other-pct"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+              >
+                {t.settings.otherDeductionsPercentLabel}
+              </label>
+              <input
+                id="settings-other-pct"
+                type="text"
+                inputMode="decimal"
+                value={otherDeductionsPercent}
+                onChange={(e) => setOtherDeductionsPercent(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 text-sm font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="settings-other-fixed"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+              >
+                {t.settings.otherDeductionsFixedLabel}
+              </label>
+              <input
+                id="settings-other-fixed"
+                type="text"
+                inputMode="decimal"
+                value={otherDeductionsFixed}
+                onChange={(e) => setOtherDeductionsFixed(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 text-sm font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
+              />
+            </div>
+          </div>
+
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {t.settings.deductionsDisclaimer}
+          </p>
         </div>
 
         <div className="pt-1 flex items-center gap-3">
