@@ -4,6 +4,8 @@ import {
   Camera,
   ChevronLeft,
   ChevronRight,
+  Download,
+  Check,
   Plus,
 } from 'lucide-react';
 import { CurrencyCode, LanguageCode, Shift } from '../types/shiftlog';
@@ -24,6 +26,7 @@ import {
   toIsoDate,
 } from '../lib/dateUtils';
 import { getTranslations } from '../lib/i18n';
+import { downloadShiftsIcs } from '../lib/calendarExport';
 
 interface CalendarViewProps {
   year: number;
@@ -77,6 +80,20 @@ export function CalendarView({
     } catch {
       // ignore storage errors
     }
+  };
+
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportScope, setExportScope] = useState<'future' | 'all'>('future');
+  const [exportDoneCount, setExportDoneCount] = useState<number | null>(null);
+  const futureShifts = useMemo(
+    () => shifts.filter((sh) => sh.date >= todayIso),
+    [shifts, todayIso]
+  );
+  const exportSelection = exportScope === 'future' ? futureShifts : shifts;
+  const handleExportIcs = () => {
+    if (exportSelection.length === 0) return;
+    downloadShiftsIcs(exportSelection, currency, lang);
+    setExportDoneCount(exportSelection.length);
   };
 
   // Compute latest registered records across all shifts in current filter
@@ -534,6 +551,19 @@ export function CalendarView({
 
           <button
             type="button"
+            onClick={() => {
+              setExportOpen((v) => !v);
+              setExportDoneCount(null);
+            }}
+            aria-expanded={exportOpen}
+            className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Download className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+            <span>{t.calendar.exportCalendar}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => onAddShiftForDate(selectedGridDate || todayIso)}
             className="min-h-[44px] px-4 rounded-xl bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
@@ -542,6 +572,61 @@ export function CalendarView({
           </button>
         </div>
       </div>
+
+      {exportOpen && (
+        <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            {t.calendar.exportTitle}
+          </h2>
+          <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label={t.calendar.exportTitle}>
+            {(
+              [
+                { key: 'future', label: t.calendar.exportFuture, count: futureShifts.length },
+                { key: 'all', label: t.calendar.exportAll, count: shifts.length },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                role="radio"
+                aria-checked={exportScope === opt.key}
+                onClick={() => {
+                  setExportScope(opt.key);
+                  setExportDoneCount(null);
+                }}
+                className={`min-h-[44px] px-4 rounded-xl border text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer ${
+                  exportScope === opt.key
+                    ? 'border-sky-700 bg-sky-50 dark:bg-sky-950/50 text-sky-800 dark:text-sky-300'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span>{opt.label}</span>
+                <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+                  {t.calendar.exportCount.replace('{count}', String(opt.count))}
+                </span>
+              </button>
+            ))}
+          </div>
+          {exportSelection.length === 0 ? (
+            <p className="text-sm text-slate-500 dark:text-slate-400">{t.calendar.exportEmpty}</p>
+          ) : (
+            <button
+              type="button"
+              onClick={handleExportIcs}
+              className="min-h-[44px] px-5 rounded-xl bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>{t.calendar.exportDownload}</span>
+            </button>
+          )}
+          {exportDoneCount !== null && (
+            <p className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+              <Check className="w-4 h-4" />
+              {t.calendar.exportDone.replace('{count}', String(exportDoneCount))}
+            </p>
+          )}
+        </section>
+      )}
 
       {/* 3 Summary Cards: Última data, Última semana, Último mês */}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-3">

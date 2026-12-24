@@ -22,6 +22,7 @@ import {
   Job,
   JobInput,
   LanguageCode,
+  PayPeriodType,
   SCHEMA_LIMITS,
   Shift,
   ShiftInput,
@@ -43,6 +44,11 @@ const USER_PROFILE_KEYS = [
   'activeClockStartMillis',
   'activeClockBreakMinutes',
   'activeBreakStartMillis',
+  'weeklyHoursLimit',
+  'payPeriodType',
+  'payPeriodCloseDay',
+  'paydayDay',
+  'payslipChecks',
   'createdAt',
   'updatedAt',
 ] as const;
@@ -71,6 +77,19 @@ const SHIFT_KEYS = [
   'createdAt',
   'updatedAt',
 ] as const;
+
+function sanitizePayslipChecks(value: unknown): Record<string, number> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const out: Record<string, number> = {};
+  for (const [key, amount] of Object.entries(value as Record<string, unknown>)) {
+    if (!/^[0-9_-]{4,25}$/.test(key)) continue;
+    const num = Number(amount);
+    if (!Number.isFinite(num) || num < 0) continue;
+    out[key] = Math.min(1000000, Math.round(num * 100) / 100);
+    if (Object.keys(out).length >= 60) break;
+  }
+  return out;
+}
 
 function normalizeUserProfile(uid: string, raw: Record<string, unknown>, fallbackUser?: User): UserProfile {
   const rawCurrency = String(raw.currency ?? 'EUR') as CurrencyCode;
@@ -105,6 +124,16 @@ function normalizeUserProfile(uid: string, raw: Record<string, unknown>, fallbac
       Math.min(1440, Math.round(Number(raw.activeClockBreakMinutes) || 0))
     ),
     activeBreakStartMillis: Math.max(0, Math.round(Number(raw.activeBreakStartMillis) || 0)),
+    weeklyHoursLimit:
+      raw.weeklyHoursLimit === undefined
+        ? 20
+        : Math.min(168, Math.max(0, Number(raw.weeklyHoursLimit) || 0)),
+    payPeriodType: (['weekly', 'biweekly', 'monthly'].includes(String(raw.payPeriodType))
+      ? raw.payPeriodType
+      : 'monthly') as PayPeriodType,
+    payPeriodCloseDay: Math.min(31, Math.max(0, Math.round(Number(raw.payPeriodCloseDay) || 0))),
+    paydayDay: Math.min(31, Math.max(1, Math.round(Number(raw.paydayDay) || 1))),
+    payslipChecks: sanitizePayslipChecks(raw.payslipChecks),
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
   };
@@ -211,6 +240,13 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
           createdAt: raw.createdAt ?? serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
+        // Optional Phase 1 fields: only persist if already stored, so profiles
+        // created before these fields existed keep working with older rules.
+        if (!('weeklyHoursLimit' in raw)) delete migratedPayload.weeklyHoursLimit;
+        if (!('payPeriodType' in raw)) delete migratedPayload.payPeriodType;
+        if (!('payPeriodCloseDay' in raw)) delete migratedPayload.payPeriodCloseDay;
+        if (!('paydayDay' in raw)) delete migratedPayload.paydayDay;
+        if (!('payslipChecks' in raw)) delete migratedPayload.payslipChecks;
         await setDoc(ref, migratedPayload);
         return migratedPayload;
       }
@@ -273,7 +309,20 @@ export function subscribeUserProfile(
 export async function updateUserPreferences(
   uid: string,
   updates: Partial<
-    Pick<UserProfile, 'workerName' | 'currency' | 'language' | 'onboardingCompleted' | 'theme' | 'displayName'>
+    Pick<
+      UserProfile,
+      | 'workerName'
+      | 'currency'
+      | 'language'
+      | 'onboardingCompleted'
+      | 'theme'
+      | 'displayName'
+      | 'weeklyHoursLimit'
+      | 'payPeriodType'
+      | 'payPeriodCloseDay'
+      | 'paydayDay'
+      | 'payslipChecks'
+    >
   >
 ): Promise<void> {
   const path = `users/${uid}`;
@@ -299,6 +348,23 @@ export async function updateUserPreferences(
   if (updates.displayName !== undefined) {
     payload.displayName =
       clampString(updates.displayName, SCHEMA_LIMITS.NAME_MAX, 'Trabalhador') || 'Trabalhador';
+  }
+  if (updates.weeklyHoursLimit !== undefined) {
+    payload.weeklyHoursLimit = Math.min(168, Math.max(0, Number(updates.weeklyHoursLimit) || 0));
+  }
+  if (updates.payPeriodType !== undefined) {
+    payload.payPeriodType = ['weekly', 'biweekly', 'monthly'].includes(updates.payPeriodType)
+      ? updates.payPeriodType
+      : 'monthly';
+  }
+  if (updates.payPeriodCloseDay !== undefined) {
+    payload.payPeriodCloseDay = Math.min(31, Math.max(0, Math.round(Number(updates.payPeriodCloseDay) || 0)));
+  }
+  if (updates.paydayDay !== undefined) {
+    payload.paydayDay = Math.min(31, Math.max(1, Math.round(Number(updates.paydayDay) || 1)));
+  }
+  if (updates.payslipChecks !== undefined) {
+    payload.payslipChecks = sanitizePayslipChecks(updates.payslipChecks);
   }
   try {
     await updateDoc(doc(db, 'users', uid), payload);

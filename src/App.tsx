@@ -604,6 +604,16 @@ function ShiftLogApp() {
                   lang={currentLanguage}
                   onPrevMonth={handlePrevMonth}
                   onNextMonth={handleNextMonth}
+                  payslipChecks={profile.payslipChecks}
+                  onSavePayslipCheck={async (periodKey, amount) => {
+                    const next = { ...(profile.payslipChecks ?? {}) };
+                    if (amount === null) {
+                      delete next[periodKey];
+                    } else {
+                      next[periodKey] = amount;
+                    }
+                    await updateUserPreferences(uid!, { payslipChecks: next });
+                  }}
                 />
               )}
 

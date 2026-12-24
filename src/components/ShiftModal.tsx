@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
-import { Trash2, X } from 'lucide-react';
+import { CalendarPlus, Trash2, X } from 'lucide-react';
 import {
   CurrencyCode,
   JOB_COLORS,
@@ -16,6 +16,7 @@ import {
   isSunday,
 } from '../lib/dateUtils';
 import { getTranslations } from '../lib/i18n';
+import { googleCalendarUrlForShift } from '../lib/calendarExport';
 
 interface ShiftModalProps {
   isOpen: boolean;
@@ -489,6 +490,18 @@ export function ShiftModal({
             </div>
           </div>
 
+          {editingShift && (
+            <a
+              href={googleCalendarUrlForShift(editingShift, currency, lang)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-medium text-sky-700 dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-2 transition-colors"
+            >
+              <CalendarPlus className="w-4 h-4" />
+              <span>{t.shiftModal.addToGoogleCalendar}</span>
+            </a>
+          )}
+
           {/* Inline Delete Confirmation */}
           {editingShift && onDelete && confirmDeleteOpen && (
             <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -499,7 +512,7 @@ export function ShiftModal({
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteOpen(false)}
-                  className="min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                  className="min-h-[44px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
                 >
                   {t.common.cancel}
                 </button>
@@ -507,7 +520,7 @@ export function ShiftModal({
                   type="button"
                   disabled={isDeleting}
                   onClick={handleConfirmDelete}
-                  className="min-h-[36px] px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  className="min-h-[44px] px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
                 >
                   {t.common.confirmDelete}
                 </button>
@@ -523,7 +536,7 @@ export function ShiftModal({
               <button
                 type="button"
                 onClick={() => setConfirmDeleteOpen(true)}
-                className="min-h-[42px] px-3 rounded-xl text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] px-3 rounded-xl text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" />
                 <span>{t.common.delete}</span>

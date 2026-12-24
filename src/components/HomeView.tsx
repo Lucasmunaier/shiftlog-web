@@ -17,8 +17,11 @@ import {
   formatDurationHM,
   formatMoney,
   formatShiftDateWorkLog,
+  formatDateBR,
   formatTimerHMS,
+  getCurrentPayPeriod,
   getFirstName,
+  getMonSunWeekRange,
   getTodayIso,
   MONTH_NAMES_LOWER_EN,
   MONTH_NAMES_LOWER_ES,
@@ -98,6 +101,38 @@ export function HomeView({
       totalPay,
     };
   }, [shifts, currentMonthKey]);
+
+  const weeklyLimit = profile.weeklyHoursLimit ?? 20;
+  const weekRange = useMemo(() => getMonSunWeekRange(todayIso), [todayIso]);
+  const weekPaidMinutes = useMemo(
+    () =>
+      shifts
+        .filter((sh) => sh.date >= weekRange.startIso && sh.date <= weekRange.endIso)
+        .reduce((acc, sh) => acc + sh.paidMinutes, 0),
+    [shifts, weekRange]
+  );
+
+  const payPeriod = useMemo(
+    () =>
+      getCurrentPayPeriod(
+        {
+          type: profile.payPeriodType ?? 'monthly',
+          closeDay: profile.payPeriodCloseDay ?? 0,
+          paydayDay: profile.paydayDay ?? 1,
+        },
+        todayIso
+      ),
+    [profile.payPeriodType, profile.payPeriodCloseDay, profile.paydayDay, todayIso]
+  );
+  const payPeriodStats = useMemo(() => {
+    const inPeriod = shifts.filter(
+      (sh) => sh.date >= payPeriod.startIso && sh.date <= payPeriod.endIso
+    );
+    return {
+      count: inPeriod.length,
+      totalPay: inPeriod.reduce((acc, sh) => acc + sh.totalPay, 0),
+    };
+  }, [shifts, payPeriod]);
 
   const nextShift = useMemo(() => {
     const upcoming = shifts
@@ -213,7 +248,7 @@ export function HomeView({
               <button
                 type="button"
                 onClick={() => onAddShift(todayIso)}
-                className="min-h-[40px] inline-flex items-center gap-1.5 text-sm font-medium text-sky-700 dark:text-sky-400 hover:underline cursor-pointer"
+                className="min-h-[44px] inline-flex items-center gap-1.5 text-sm font-medium text-sky-700 dark:text-sky-400 hover:underline cursor-pointer"
               >
                 <CalendarPlus className="w-4 h-4" />
                 <span>{t.home.addShiftBtn}</span>
@@ -221,7 +256,7 @@ export function HomeView({
               <button
                 type="button"
                 onClick={onOpenOcr}
-                className="min-h-[40px] inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                className="min-h-[44px] inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
               >
                 <Camera className="w-4 h-4" />
                 <span>{t.home.importRosterBtn}</span>
@@ -231,31 +266,107 @@ export function HomeView({
         )}
       </section>
 
+      {/* Weekly hours meter + pay period */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+        {weeklyLimit > 0 && (
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+            <div className="flex items-baseline justify-between gap-3">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                {t.home.weeklyLimitTitle}
+              </p>
+              <p className="text-[11px] text-slate-400 dark:text-slate-500 font-mono tabular-nums">
+                {t.home.weeklyLimitRange
+                  .replace('{start}', formatDateBR(weekRange.startIso).slice(0, 5))
+                  .replace('{end}', formatDateBR(weekRange.endIso).slice(0, 5))}
+              </p>
+            </div>
+            <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+              {formatDurationHM(weekPaidMinutes)}
+              <span className="ml-2 text-sm font-medium text-slate-500 dark:text-slate-400">
+                {t.home.weeklyLimitOf.replace('{limit}', String(weeklyLimit))}
+              </span>
+            </p>
+            <div
+              className="relative h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={weeklyLimit}
+              aria-valuenow={Math.round((weekPaidMinutes / 60) * 10) / 10}
+              aria-label={t.home.weeklyLimitTitle}
+            >
+              <div
+                className={`h-full rounded-full transition-all ${
+                  weekPaidMinutes > weeklyLimit * 60
+                    ? 'bg-amber-500'
+                    : 'bg-sky-700 dark:bg-sky-400'
+                }`}
+                style={{
+                  width: `${Math.min(100, (weekPaidMinutes / (weeklyLimit * 60)) * 100)}%`,
+                }}
+              />
+            </div>
+            {weekPaidMinutes > weeklyLimit * 60 && (
+              <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                {t.home.weeklyLimitOver.replace(
+                  '{hours}',
+                  formatDurationHM(weekPaidMinutes - weeklyLimit * 60)
+                )}
+              </p>
+            )}
+          </div>
+        )}
+
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {t.home.payPeriodTitle}
+            </p>
+            <p className="text-[11px] text-slate-400 dark:text-slate-500 font-mono tabular-nums">
+              {formatDateBR(payPeriod.startIso).slice(0, 5)} –{' '}
+              {formatDateBR(payPeriod.endIso).slice(0, 5)}
+            </p>
+          </div>
+          <p className="text-2xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+            {formatMoney(payPeriodStats.totalPay, currency)}
+            <span className="ml-2 text-sm font-medium text-slate-500 dark:text-slate-400 font-sans">
+              {t.home.payPeriodForecast}
+            </span>
+          </p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {payPeriod.daysToPayday === 0
+              ? t.home.paydayToday.replace('{date}', formatDateBR(payPeriod.paydayIso))
+              : t.home.paydayInDays
+                  .replace('{days}', String(payPeriod.daysToPayday))
+                  .replace('{date}', formatDateBR(payPeriod.paydayIso))}
+          </p>
+        </div>
+      </section>
+
       {/* Monthly Overview (3 calm stats) */}
-      <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+      <section className="grid grid-cols-3 gap-2 sm:gap-4">
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 sm:p-5">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
             {t.home.monthShiftsLabel}
           </p>
-          <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+          <p className="mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
             {monthStats.count}
           </p>
         </div>
 
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 sm:p-5">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
             {t.home.monthHoursLabel}
           </p>
-          <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+          <p className="mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
             {formatDurationHM(monthStats.paidMinutes)}
           </p>
         </div>
 
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 sm:p-5">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
             {t.home.monthEarningsLabel}
           </p>
-          <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+          <p className="mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
             {formatMoney(monthStats.totalPay, currency)}
           </p>
         </div>
@@ -271,7 +382,7 @@ export function HomeView({
             <button
               type="button"
               onClick={onGoToJobs}
-              className="min-h-[40px] inline-flex items-center gap-1.5 text-sm font-semibold text-sky-700 dark:text-sky-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-1.5 text-sm font-semibold text-sky-700 dark:text-sky-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
               <span>{t.home.setupJobBtn}</span>
               <ArrowRight className="w-4 h-4" />
@@ -282,7 +393,7 @@ export function HomeView({
             <button
               type="button"
               onClick={onGoToCalendar}
-              className="min-h-[40px] inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-sky-700 dark:hover:text-sky-400 transition-colors cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-sky-700 dark:hover:text-sky-400 transition-colors cursor-pointer"
             >
               <span>{t.home.viewCalendar}</span>
               <ArrowRight className="w-4 h-4" />
@@ -290,7 +401,7 @@ export function HomeView({
             <button
               type="button"
               onClick={onGoToReport}
-              className="min-h-[40px] inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-sky-700 dark:hover:text-sky-400 transition-colors cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-sky-700 dark:hover:text-sky-400 transition-colors cursor-pointer"
             >
               <span>{t.home.viewReports}</span>
               <ArrowRight className="w-4 h-4" />

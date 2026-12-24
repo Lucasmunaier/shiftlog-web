@@ -2,6 +2,7 @@ export type CurrencyCode = 'EUR' | 'GBP' | 'USD' | 'BRL' | 'AUD' | 'CAD';
 export type ThemeMode = 'dark' | 'light';
 export type ShiftSource = 'manual' | 'clock' | 'ocr';
 export type AppTab = 'home' | 'calendar' | 'clock' | 'report' | 'jobs' | 'settings';
+export type PayPeriodType = 'weekly' | 'biweekly' | 'monthly';
 
 export interface CurrencyConfig {
   code: CurrencyCode;
@@ -80,6 +81,12 @@ export interface UserProfile {
   activeClockStartMillis: number;
   activeClockBreakMinutes: number;
   activeBreakStartMillis: number;
+  /** Optional Phase 1 preferences; absent on older profiles (defaults apply). */
+  weeklyHoursLimit?: number; // hours/week; 0 disables the meter; default 20
+  payPeriodType?: PayPeriodType; // default 'monthly'
+  payPeriodCloseDay?: number; // monthly: 1-31 or 0 = last day; weekly/biweekly: weekday 1=Mon..7=Sun
+  paydayDay?: number; // monthly: 1-31; weekly/biweekly: weekday 1=Mon..7=Sun
+  payslipChecks?: Record<string, number>; // period key -> amount received
   createdAt?: unknown;
   updatedAt?: unknown;
 }

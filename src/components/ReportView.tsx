@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  Check,
   FileSpreadsheet,
   FileText,
 } from 'lucide-react';
@@ -10,12 +11,13 @@ import {
   MONTH_NAMES_LOWER_EN,
   MONTH_NAMES_LOWER_ES,
   MONTH_NAMES_LOWER_PT,
-  formatDateBR,
   formatDurationHM,
   formatMoney,
   formatShiftDateWorkLog,
+  formatDateBR,
+  getIsoWeekNumber,
+  getMonSunWeekRange,
   getQuickDateRange,
-  getWeekOfMonthIndex,
 } from '../lib/dateUtils';
 import { exportShiftsToCSV, exportShiftsToPDF } from '../lib/exportReports';
 import { getTranslations } from '../lib/i18n';
@@ -29,6 +31,8 @@ interface ReportViewProps {
   lang?: LanguageCode;
   onPrevMonth: () => void;
   onNextMonth: () => void;
+  payslipChecks?: Record<string, number>;
+  onSavePayslipCheck?: (periodKey: string, amount: number | null) => Promise<void>;
 }
 
 type PeriodMode = 'month' | 'custom';
@@ -43,6 +47,8 @@ export function ReportView({
   lang = 'pt',
   onPrevMonth,
   onNextMonth,
+  payslipChecks,
+  onSavePayslipCheck,
 }: ReportViewProps) {
   const t = getTranslations(lang);
   const [periodMode, setPeriodMode] = useState<PeriodMode>('month');
@@ -130,41 +136,30 @@ export function ReportView({
         paidMin: number;
         tips: number;
         total: number;
-        sortOrder: number;
+        sortOrder: string;
       }
     >();
-    for (const s of activeShifts) {
-      const [yStr, mStr, dStr] = s.date.split('-');
-      const y = Number(yStr) || year;
-      const m = Number(mStr) || monthIndex + 1;
-      const d = Number(dStr) || 1;
-      const daysInMonth = new Date(y, m, 0).getDate();
-      const w = Math.min(5, Math.ceil(d / 7));
-      const startDay = (w - 1) * 7 + 1;
-      const endDay = Math.min(daysInMonth, w * 7);
-      const mPadded = String(m).padStart(2, '0');
-      const periodStr = `${String(startDay).padStart(2, '0')}/${mPadded} – ${String(endDay).padStart(2, '0')}/${mPadded}`;
-      const groupKey = periodMode === 'month' ? String(w) : `${y}-${mPadded}-w${w}`;
-      const sortOrder = y * 1000 + m * 10 + w;
-
-      const cur = map.get(groupKey) ?? {
-        key: groupKey,
-        week: w,
+    for (const sh of activeShifts) {
+      const { startIso, endIso } = getMonSunWeekRange(sh.date);
+      const periodStr = `${formatDateBR(startIso).slice(0, 5)} – ${formatDateBR(endIso).slice(0, 5)}`;
+      const cur = map.get(startIso) ?? {
+        key: startIso,
+        week: getIsoWeekNumber(sh.date),
         periodStr,
         count: 0,
         paidMin: 0,
         tips: 0,
         total: 0,
-        sortOrder,
+        sortOrder: startIso,
       };
       cur.count += 1;
-      cur.paidMin += s.paidMinutes;
-      cur.tips += s.tips;
-      cur.total += s.totalPay;
-      map.set(groupKey, cur);
+      cur.paidMin += sh.paidMinutes;
+      cur.tips += sh.tips;
+      cur.total += sh.totalPay;
+      map.set(startIso, cur);
     }
-    return Array.from(map.values()).sort((a, b) => a.sortOrder - b.sortOrder);
-  }, [activeShifts, periodMode, year, monthIndex]);
+    return Array.from(map.values()).sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+  }, [activeShifts]);
 
   const byJob = useMemo(() => {
     const map = new Map<
@@ -197,6 +192,40 @@ export function ReportView({
     const res = getQuickDateRange(range);
     setCustomStart(res.startDate);
     setCustomEnd(res.endDate);
+  };
+
+  const payslipPeriodKey =
+    periodMode === 'month' ? monthKey : `${customStart}_${customEnd}`;
+  const savedPayslipAmount = payslipChecks?.[payslipPeriodKey];
+  const [payslipInput, setPayslipInput] = useState('');
+  const [payslipSaving, setPayslipSaving] = useState(false);
+  const [payslipSavedNotice, setPayslipSavedNotice] = useState(false);
+
+  useEffect(() => {
+    setPayslipInput(
+      savedPayslipAmount !== undefined ? String(savedPayslipAmount).replace('.', ',') : ''
+    );
+    setPayslipSavedNotice(false);
+  }, [payslipPeriodKey, savedPayslipAmount]);
+
+  const payslipReceived = useMemo(() => {
+    const num = Number(payslipInput.replace(/\s/g, '').replace(',', '.'));
+    return payslipInput.trim() !== '' && Number.isFinite(num) && num >= 0 ? num : null;
+  }, [payslipInput]);
+  const payslipDiff = payslipReceived !== null ? payslipReceived - kpis.totalPay : null;
+  const payslipDiffPct =
+    payslipDiff !== null && kpis.totalPay > 0 ? (payslipDiff / kpis.totalPay) * 100 : null;
+
+  const handleSavePayslip = async () => {
+    if (!onSavePayslipCheck || payslipReceived === null) return;
+    setPayslipSaving(true);
+    try {
+      await onSavePayslipCheck(payslipPeriodKey, Math.round(payslipReceived * 100) / 100);
+      setPayslipSavedNotice(true);
+      window.setTimeout(() => setPayslipSavedNotice(false), 2400);
+    } finally {
+      setPayslipSaving(false);
+    }
   };
 
   const handleExportPDF = () => {
@@ -273,7 +302,7 @@ export function ReportView({
             <button
               type="button"
               onClick={() => setPeriodMode('month')}
-              className={`min-h-[36px] px-4 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+              className={`min-h-[44px] px-4 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                 periodMode === 'month'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -284,7 +313,7 @@ export function ReportView({
             <button
               type="button"
               onClick={() => setPeriodMode('custom')}
-              className={`min-h-[36px] px-4 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+              className={`min-h-[44px] px-4 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                 periodMode === 'custom'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -300,7 +329,7 @@ export function ReportView({
                 type="button"
                 onClick={onPrevMonth}
                 aria-label={t.calendar.prevMonthAria}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <ChevronLeft className="w-5 h-5" />
               </button>
@@ -311,7 +340,7 @@ export function ReportView({
                 type="button"
                 onClick={onNextMonth}
                 aria-label={t.calendar.nextMonthAria}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <ChevronRight className="w-5 h-5" />
               </button>
@@ -368,7 +397,7 @@ export function ReportView({
                   key={preset.id}
                   type="button"
                   onClick={() => applyQuickRange(preset.id)}
-                  className="min-h-[34px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[44px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {preset.label}
                 </button>
@@ -385,7 +414,7 @@ export function ReportView({
       </section>
 
       {/* 3 Primary KPI Numbers */}
-      <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+      <section className="grid grid-cols-3 gap-2 sm:gap-4">
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
             {t.report.kpiTotalPay}
@@ -490,6 +519,77 @@ export function ReportView({
             </div>
           </section>
 
+          {/* Payslip check */}
+          <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              {t.report.payslipTitle}
+            </h2>
+            <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+              <div className="flex-1">
+                <label
+                  htmlFor="report-payslip-received"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  {t.report.payslipReceivedLabel}
+                </label>
+                <input
+                  id="report-payslip-received"
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="0,00"
+                  value={payslipInput}
+                  onChange={(e) => setPayslipInput(e.target.value)}
+                  className="w-full min-h-[44px] px-3.5 text-sm font-mono tabular-nums rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-600 dark:focus:ring-sky-400"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={payslipReceived === null || payslipSaving || !onSavePayslipCheck}
+                onClick={handleSavePayslip}
+                className="min-h-[44px] px-5 rounded-xl bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white text-sm font-semibold disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {payslipSaving ? t.common.saving : t.report.payslipSave}
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-sm">
+              <p className="text-slate-500 dark:text-slate-400">
+                {t.report.payslipCalculated}:{' '}
+                <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                  {formatMoney(kpis.totalPay, currency)}
+                </span>
+              </p>
+              {payslipDiff !== null &&
+                (Math.abs(payslipDiff) < 0.005 ? (
+                  <p className="inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
+                    <Check className="w-4 h-4" />
+                    {t.report.payslipMatch}
+                  </p>
+                ) : (
+                  <p
+                    className={`font-medium ${
+                      payslipDiff < 0
+                        ? 'text-red-600 dark:text-red-400'
+                        : 'text-emerald-700 dark:text-emerald-400'
+                    }`}
+                  >
+                    {t.report.payslipDifference}:{' '}
+                    <span className="font-mono tabular-nums font-semibold">
+                      {payslipDiff > 0 ? '+' : '−'}
+                      {formatMoney(Math.abs(payslipDiff), currency)}
+                      {payslipDiffPct !== null &&
+                        ` (${payslipDiffPct > 0 ? '+' : ''}${payslipDiffPct.toFixed(1).replace('.', ',')}%)`}
+                    </span>
+                  </p>
+                ))}
+              {payslipSavedNotice && (
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                  <Check className="w-4 h-4" />
+                  {t.report.payslipSaved}
+                </span>
+              )}
+            </div>
+          </section>
+
           {/* Single Grouping Selector + Table */}
           <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
@@ -514,7 +614,7 @@ export function ReportView({
                     role="tab"
                     aria-selected={groupBy === opt.key}
                     onClick={() => setGroupBy(opt.key)}
-                    className={`min-h-[34px] px-3.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    className={`min-h-[44px] px-3.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                       groupBy === opt.key
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'

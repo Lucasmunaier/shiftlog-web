@@ -1,0 +1,51 @@
+# ShiftLog Web
+
+App pessoal para controlar turnos de trabalho, horas pagas e ganhos esperados —
+feito para quem trabalha por hora e recebe a escala em papel/foto.
+
+## O que faz
+
+- **Início** — próximo turno (ou timer ao vivo), medidor de horas da semana
+  (limite configurável, padrão 20h), período de pagamento atual com previsão
+  de ganhos e contagem até o payday, resumo do mês.
+- **Calendário** — grade mensal seg–dom (lista/tabela opcionais), adicionar e
+  editar turnos, importar escala por foto (OCR) filtrando só a sua linha, e
+  **exportar para a agenda (.ics)** — só turnos futuros ou todos, com fuso
+  Europe/Dublin e UID estável por turno.
+- **Ponto** — clock-in/out com pausas, gorjetas e notas; estado salvo no
+  servidor, sobrevive a fechar o app.
+- **Relatórios** — KPIs, gráfico de ganhos por dia, agrupamento por semana
+  real (seg–dom), trabalho ou dia; exportação PDF/CSV; **conferência de
+  payslip** (valor recebido vs. calculado, salvo por período).
+- **Trabalhos** — múltiplos empregos com valor/hora, taxa de domingo, pausa
+  padrão (descontada ou não) e cor.
+- **Definições** — perfil, tema claro/escuro, idioma (pt/en/es), moeda,
+  limite semanal de horas e configuração do período de pagamento
+  (semanal/quinzenal/mensal, dia de fechamento e dia do pagamento).
+
+Cada turno também pode ser adicionado ao Google Agenda pelo modal de edição.
+
+## Stack
+
+React 19 + TypeScript + Vite + Tailwind CSS 4, ícones Lucide.
+Firebase Auth (Google) + Firestore. OCR de escala com Gemini em função
+serverless (`api/`). PWA instalável.
+
+## Rodando localmente
+
+```bash
+bun install        # ou npm install --legacy-peer-deps
+bun run dev        # servidor de desenvolvimento
+bun run lint       # tsc --noEmit
+bun run build      # build de produção
+```
+
+A configuração do Firebase fica em `firebase-applet-config.json` e as regras
+do Firestore em `firestore.rules` (publique as regras ao alterar campos do
+perfil — campos novos são opcionais e têm defaults seguros no cliente).
+
+## Dados
+
+Três coleções no Firestore, sempre por `ownerId`: `users` (perfil e
+preferências), `jobs` e `shifts` (com valores pré-calculados, para o histórico
+não mudar quando um trabalho é editado).

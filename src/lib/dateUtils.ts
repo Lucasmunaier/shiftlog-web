@@ -328,3 +328,133 @@ export function getWeekOfMonthIndex(isoDate: string): number {
   const day = Number(isoDate.split('-')[2] || '1');
   return Math.min(5, Math.ceil(day / 7));
 }
+
+// --- Phase 1: week range + pay period helpers ---
+
+export function parseIsoDate(isoDate: string): Date {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
+export function addDaysIso(isoDate: string, days: number): string {
+  const dt = parseIsoDate(isoDate);
+  dt.setDate(dt.getDate() + days);
+  return toIsoDate(dt);
+}
+
+/** Monday..Sunday range containing isoDate. */
+export function getMonSunWeekRange(isoDate: string): { startIso: string; endIso: string } {
+  const dt = parseIsoDate(isoDate);
+  const monOffset = (dt.getDay() + 6) % 7;
+  const monday = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() - monOffset);
+  const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+  return { startIso: toIsoDate(monday), endIso: toIsoDate(sunday) };
+}
+
+/** ISO-8601 week number (1-53). */
+export function getIsoWeekNumber(isoDate: string): number {
+  const dt = parseIsoDate(isoDate);
+  const day = (dt.getDay() + 6) % 7; // Mon=0
+  dt.setDate(dt.getDate() - day + 3); // Thursday of this week
+  const firstThursday = new Date(dt.getFullYear(), 0, 4);
+  const firstDay = (firstThursday.getDay() + 6) % 7;
+  firstThursday.setDate(firstThursday.getDate() - firstDay + 3);
+  return 1 + Math.round((dt.getTime() - firstThursday.getTime()) / (7 * 86400000));
+}
+
+export interface PayPeriodConfig {
+  type: 'weekly' | 'biweekly' | 'monthly';
+  closeDay: number; // monthly: 1-31 or 0 = last day; weekly/biweekly: weekday 1=Mon..7=Sun
+  paydayDay: number; // monthly: 1-31; weekly/biweekly: weekday 1=Mon..7=Sun
+}
+
+export const DEFAULT_PAY_PERIOD: PayPeriodConfig = {
+  type: 'monthly',
+  closeDay: 0,
+  paydayDay: 1,
+};
+
+export interface PayPeriodRange {
+  startIso: string;
+  endIso: string;
+  paydayIso: string;
+  daysToPayday: number;
+}
+
+function clampDayOfMonth(year: number, monthIndex: number, day: number): number {
+  const last = new Date(year, monthIndex + 1, 0).getDate();
+  return Math.min(Math.max(1, day), last);
+}
+
+/** Next date strictly after isoDate whose weekday (1=Mon..7=Sun) matches. */
+function nextWeekdayAfter(isoDate: string, weekday: number): string {
+  const dt = parseIsoDate(isoDate);
+  const current = ((dt.getDay() + 6) % 7) + 1;
+  let diff = (weekday - current + 7) % 7;
+  if (diff === 0) diff = 7;
+  return addDaysIso(isoDate, diff);
+}
+
+export function getCurrentPayPeriod(
+  config: PayPeriodConfig,
+  todayIso: string = getTodayIso()
+): PayPeriodRange {
+  let startIso: string;
+  let endIso: string;
+  let paydayIso: string;
+
+  if (config.type === 'weekly' || config.type === 'biweekly') {
+    const closeWeekday = Math.min(7, Math.max(1, Math.round(config.closeDay) || 7));
+    const paydayWeekday = Math.min(7, Math.max(1, Math.round(config.paydayDay) || 5));
+    // End = the close weekday of the week containing today (may be today or ahead).
+    const { endIso: sunday } = getMonSunWeekRange(todayIso);
+    endIso = addDaysIso(sunday, closeWeekday - 7);
+    if (config.type === 'biweekly') {
+      // Anchor parity on Monday 2024-01-01 so periods are stable 14-day blocks.
+      const anchorMonday = '2024-01-01';
+      const endMonday = getMonSunWeekRange(endIso).startIso;
+      const weeksSinceAnchor = Math.round(
+        (parseIsoDate(endMonday).getTime() - parseIsoDate(anchorMonday).getTime()) /
+          (7 * 86400000)
+      );
+      if (weeksSinceAnchor % 2 === 0) {
+        // This week is the first of a pair; period ends next week.
+        endIso = addDaysIso(endIso, 7);
+      }
+      startIso = addDaysIso(endIso, -13);
+    } else {
+      startIso = addDaysIso(endIso, -6);
+    }
+    paydayIso = nextWeekdayAfter(endIso, paydayWeekday);
+  } else {
+    const today = parseIsoDate(todayIso);
+    const closeDay = Math.round(config.closeDay) || 0;
+    const paydayDay = Math.min(31, Math.max(1, Math.round(config.paydayDay) || 1));
+    const closeInMonth = (y: number, m: number) =>
+      closeDay === 0
+        ? new Date(y, m + 1, 0).getDate()
+        : clampDayOfMonth(y, m, closeDay);
+    let endYear = today.getFullYear();
+    let endMonth = today.getMonth();
+    if (today.getDate() > closeInMonth(endYear, endMonth)) {
+      endMonth += 1;
+      if (endMonth > 11) { endMonth = 0; endYear += 1; }
+    }
+    const end = new Date(endYear, endMonth, closeInMonth(endYear, endMonth));
+    endIso = toIsoDate(end);
+    const prevEnd = new Date(endYear, endMonth - 1, closeInMonth(endYear, endMonth - 1));
+    startIso = addDaysIso(toIsoDate(prevEnd), 1);
+    // Payday: paydayDay in the period-end month if after period end, else next month.
+    let pay = new Date(endYear, endMonth, clampDayOfMonth(endYear, endMonth, paydayDay));
+    if (pay.getTime() <= end.getTime()) {
+      pay = new Date(endYear, endMonth + 1, clampDayOfMonth(endYear, endMonth + 1, paydayDay));
+    }
+    paydayIso = toIsoDate(pay);
+  }
+
+  const daysToPayday = Math.max(
+    0,
+    Math.round((parseIsoDate(paydayIso).getTime() - parseIsoDate(todayIso).getTime()) / 86400000)
+  );
+  return { startIso, endIso, paydayIso, daysToPayday };
+}
